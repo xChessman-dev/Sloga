@@ -4,7 +4,7 @@ mod model;
 mod recovery;
 mod spacing;
 use agreement::Expectation;
-pub use coding::Language;
+pub use coding::{CATALOG, Language};
 use model::Context;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};

@@ -1,24 +1,42 @@
-<svg xmlns="http://www.w3.org/2000/svg" class="sky" width="1590" height="1080" viewBox="0 0 1060 720" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" class="sky" width="2120" height="1440" viewBox="0 0 1060 720" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
 <defs>
- <linearGradient id="day" x1="0" x2="1" y2=".3"><stop stop-color="#b6eaff"/><stop offset=".46" stop-color="#ccdcff"/><stop offset="1" stop-color="#f8d5ff"/></linearGradient>
- <radialGradient id="skyLight" cx=".2" cy=".03" r=".78"><stop stop-color="#f8ffff"/><stop offset="1" stop-color="#effaff" stop-opacity="0"/></radialGradient>
- <linearGradient id="ridge" x1=".1" y1=".9" x2=".95" y2="0"><stop stop-color="#6eccff"/><stop offset=".44" stop-color="#537df7"/><stop offset=".72" stop-color="#a1a1ff"/><stop offset="1" stop-color="#fff5ff"/></linearGradient>
- <linearGradient id="horizon" x1=".32" y1=".08" x2=".75" y2=".95"><stop stop-color="#c5eaff"/><stop offset=".3" stop-color="#839fff"/><stop offset=".66" stop-color="#ba96f9"/><stop offset="1" stop-color="#ffd9f6"/></linearGradient>
- <linearGradient id="fold" x1=".25" y1=".86" x2=".66" y2=".11"><stop stop-color="#5a89ff"/><stop offset=".36" stop-color="#95edff"/><stop offset=".66" stop-color="#d8fbff"/><stop offset="1" stop-color="#f8efff" stop-opacity=".35"/></linearGradient>
- <linearGradient id="flare" x1=".1" y1="0" x2=".8" y2="1"><stop stop-color="white"/><stop offset=".24" stop-color="#caf7ff" stop-opacity=".66"/><stop offset="1" stop-color="#b1caff" stop-opacity=".08"/></linearGradient>
- <linearGradient id="silk" x1=".18" y1=".4" x2=".65" y2=".6"><stop stop-color="#b1f5ff"/><stop offset=".58" stop-color="#6b8bf5"/><stop offset="1" stop-color="#dbbfff"/></linearGradient>
- <filter id="skyHaze"><feGaussianBlur stdDeviation="26"/></filter>
+ <linearGradient id="day" x1=".02" y1=".1" x2="1" y2=".37">
+  <stop stop-color="#b6e4ff"/><stop offset=".34" stop-color="#c5e1ff"/><stop offset=".62" stop-color="#cecfff"/><stop offset=".84" stop-color="#eecffb"/><stop offset="1" stop-color="#ffddda"/>
+ </linearGradient>
+ <radialGradient id="mist" cx=".2" cy=".02" r=".55"><stop stop-color="#fbffff"/><stop offset=".45" stop-color="#effaff" stop-opacity=".63"/><stop offset="1" stop-color="#cfebff" stop-opacity="0"/></radialGradient>
+ <linearGradient id="ridge" x1=".3" y1=".17" x2=".66" y2=".78">
+  <stop stop-color="#7ac6ff"/><stop offset=".27" stop-color="#5074ec"/><stop offset=".62" stop-color="#9181fa"/><stop offset="1" stop-color="#ffc0ee"/>
+ </linearGradient>
+ <linearGradient id="ribbon" x1="0" y1="0" x2=".85" y2=".4">
+  <stop stop-color="#3393e8"/><stop offset=".26" stop-color="#e2ffff"/><stop offset=".48" stop-color="#8bddff"/><stop offset=".77" stop-color="#757bff"/><stop offset=".96" stop-color="#d193ff"/><stop offset="1" stop-color="#f8caf5"/>
+ </linearGradient>
+ <linearGradient id="cyan" x1=".5" y1=".1" x2=".28" y2="1">
+  <stop stop-color="#ffffff" stop-opacity=".64"/><stop offset=".28" stop-color="#d7ffff"/><stop offset=".49" stop-color="#76e3ff"/><stop offset=".88" stop-color="#7495ff"/><stop offset="1" stop-color="#8475f1"/>
+ </linearGradient>
+ <linearGradient id="blueEdge" x1=".25" y1=".03" x2=".61" y2=".9">
+  <stop stop-color="#fcffff"/><stop offset=".2" stop-color="#bdeaff"/><stop offset=".45" stop-color="#569bff"/><stop offset=".7" stop-color="#6b74f6"/><stop offset="1" stop-color="#a1ceff"/>
+ </linearGradient>
+ <linearGradient id="pearl" x1=".8" y1=".8" x2=".12" y2=".5"><stop stop-color="#fff5ed"/><stop offset=".55" stop-color="#ffe4fd"/><stop offset="1" stop-color="#e8ecff" stop-opacity="0"/></linearGradient>
+ <linearGradient id="lilac" x1=".5" y1=".1" x2=".85" y2=".93"><stop stop-color="#ffefff"/><stop offset=".36" stop-color="#b387ff"/><stop offset=".84" stop-color="#719bff"/><stop offset="1" stop-color="#99b7ff"/></linearGradient>
+ <linearGradient id="gleamSky"><stop stop-color="#fffeff" stop-opacity=".1"/><stop offset=".47" stop-color="white"/><stop offset=".87" stop-color="#fff8ff" stop-opacity=".5"/><stop offset="1" stop-color="#fff6ff" stop-opacity="0"/></linearGradient>
+ <filter id="skyBlur" x="-.24" y="-.34" width="1.48" height="1.68"><feGaussianBlur stdDeviation="30"/></filter>
+ <filter id="skySheen" x="-.24" y="-.34" width="1.48" height="1.68"><feGaussianBlur stdDeviation="8"/></filter>
 </defs>
-<path fill="url(#day)" d="M0 0h1060v720H0z"/><path fill="url(#skyLight)" d="M0 0h1060v720H0z"/>
-<ellipse cx="1061" cy="37" rx="206" ry="115" fill="#ffefdf" opacity=".8" filter="url(#skyHaze)"/>
-<path fill="url(#ridge)" d="M-65 346C117 554 279 449 457 285C644 113 738 301 1078 38V800H-65Z"/>
-<path fill="url(#horizon)" d="M-45 366C322 777 339 209 664 255C855 281 939 184 1120 21V820H-45Z"/>
-<path fill="url(#flare)" d="M-40 375C311 751 363 191 694 251C822 274 955 112 1087 43C931 186 893 331 684 301C348 260 271 797-40 450Z"/>
-<path fill="url(#fold)" d="M-70 125C166 96 186 319 405 415C588 495 752 412 819 360C625 625 111 764-70 367Z"/>
-<path fill="url(#flare)" d="M-60 125C218 100 179 355 493 444C270 445 129 118-60 218Z"/>
-<path fill="url(#silk)" d="M-9 353C234 601 374 505 587 483C892 449 899 733 1100 549V782H-9Z"/>
-<path fill="url(#fold)" d="M-100 502C204 687 326 427 578 508S822 672 1130 370V780H-100Z"/>
-<path d="M-25 537C230 664 348 431 584 508S830 640 1110 389" fill="none" stroke="#fcffff" stroke-width="2" opacity=".52"/>
-<path fill="url(#horizon)" d="M380 746Q581 614 798 605C920 600 951 498 1091 465V740Z"/>
-<path fill="url(#flare)" d="M221 730C470 589 584 697 797 605S964 457 1114 454C789 614 1081 734 510 760Z"/>
+<path fill="url(#day)" d="M0 0h1060v720H0z"/>
+<path fill="url(#mist)" d="M0 0h1060v720H0z"/>
+<ellipse cx="997" cy="0" rx="206" ry="115" fill="#fff1d9" opacity=".77" filter="url(#skyBlur)"/>
+<path fill="url(#ridge)" d="M-25 375C348 595 357 249 625 239C842 231 963 300 1120 -28V758H-25Z"/>
+<path d="M98 524C501 536 360 189 774 270S1032 120 1130 81" fill="none" stroke="#7477ff" stroke-width="119" filter="url(#skyBlur)" opacity=".5"/>
+<path fill="url(#pearl)" d="M228 423C492 235 436 181 785 236C906 256 987 100 1098 65C997 130 960 332 772 306C471 264 385 396 228 423Z"/>
+<path fill="url(#ribbon)" d="M-64 127C85 131 166 294 364 372C569 453 634 341 813 308C938 285 1033 328 1147 254V814H-60Z"/>
+<path d="M-30 135C150 190 135 326 404 386S674 319 838 306S991 328 1116 266" stroke="#fff" stroke-width="14" filter="url(#skySheen)" opacity=".6" fill="none"/>
+<path fill="url(#blueEdge)" d="M-20 142C137 181 202 379 379 430C563 483 627 396 782 339C653 474 547 604 274 499S45 306-20 303Z"/>
+<path fill="url(#cyan)" d="M-28 280C166 357 146 532 390 514C551 502 636 382 904 372C714 391 703 538 569 612C442 682 331 670 201 607C62 540-4 679-28 661Z"/>
+<path d="M-30 289C144 369 175 522 361 521C544 520 580 406 864 374" fill="none" opacity=".82" stroke="url(#gleamSky)" stroke-width="2"/>
+<path d="M-18 280C157 427 211 558 424 501S655 353 944 388" fill="none" stroke="#edffff" stroke-width="16" opacity=".76" filter="url(#skySheen)"/>
+<path fill="url(#cyan)" d="M-38 449C213 622 230 379 677 506C868 560 907 553 1109 355V816H-38Z"/>
+<path fill="url(#gleamSky)" opacity=".65" d="M-32 463C264 603 262 358 655 504C264 435 166 648-32 463Z"/>
+<path fill="url(#lilac)" d="M345 807C481 657 789 651 913 543C1034 438 1066 439 1100 426V773Z"/>
+<path d="M300 788C495 623 828 664 965 507S1069 449 1110 406" fill="none" stroke="url(#pearl)" stroke-width="24" opacity=".82" filter="url(#skySheen)"/>
+<path d="M445 753C633 573 853 752 1111 463" fill="none" stroke="url(#pearl)" stroke-width="1.5" opacity=".61"/>
 </svg>

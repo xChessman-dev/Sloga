@@ -1,4 +1,91 @@
 use super::engine::*;
+
+// Use a disposable WebView with a recording bridge. No request goes to the
+// real settings store, keyboard handler, Telegram or the default browser.
+#[test]
+#[ignore = "requires WebView2 on Windows"]
+fn catalog_and_author_link() {
+    use std::time::{Duration, Instant};
+    use tao::{
+        event::Event,
+        event_loop::{ControlFlow, EventLoopBuilder},
+        platform::{run_return::EventLoopExtRunReturn, windows::EventLoopBuilderExtWindows},
+        window::WindowBuilder,
+    };
+    let mut events = EventLoopBuilder::<String>::with_user_event()
+        .with_any_thread(true)
+        .build();
+    let win = WindowBuilder::new()
+        .with_title("Sloga UI test")
+        .with_visible(false)
+        .build(&events)
+        .unwrap();
+    let proxy = events.create_proxy();
+    let mut context = wry::WebContext::new(Some(
+        std::env::temp_dir().join("SlogaPreview").join("Catalog"),
+    ));
+    let web = wry::WebViewBuilder::new_with_web_context(&mut context)
+        .with_html(crate::page_html().unwrap())
+        .with_navigation_handler(|s| s == "about:blank" || s.starts_with("data:text/html"))
+        .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+        .with_ipc_handler(move |message| {
+            let _ = proxy.send_event(message.into_body());
+        })
+        .build(&win)
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(12);
+    let mut author = false;
+    let mut saved = Vec::new();
+    let mut report = None;
+    events.run_return(|event,_,flow|{
+        *flow=ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(100));
+        if Instant::now()>end{*flow=ControlFlow::Exit;return;}
+        if let Event::UserEvent(data)=event {
+            match serde_json::from_str::<crate::Request>(&data){
+                Ok(crate::Request::Ready)=>{
+                    let state=serde_json::json!({"cfg":Settings::default(),"available":true});
+                    web.evaluate_script(&format!("window.receive({state});")).unwrap();
+                    web.evaluate_script(r#"
+                       (()=>{
+                         const author=document.getElementById('author');
+                         author.click();
+                         const search=document.getElementById('find-language');
+                         const input=value=>{
+                           search.value=value;
+                           search.dispatchEvent(new Event('input'));
+                           return [...document.querySelectorAll('[data-tech]:not([hidden])')].map(el=>el.dataset.tech);
+                         };
+                         const queries=['.py','C++','питон','Rust','шарп','zzzzzz'].map(input);
+                         input('.py');
+                         document.getElementById('select-all').click();
+                         input('');
+                         document.getElementById('category').value='mobile';
+                         document.getElementById('category').dispatchEvent(new Event('change'));
+                         document.getElementById('select-all').click();
+                         document.getElementById('clear-filters').click();
+                         document.getElementById('select-all').click();
+                         window.ipc.postMessage(JSON.stringify({href:author.href,queries}));
+                       })()
+                    "#).unwrap();
+                }
+                Ok(crate::Request::Author)=>author=true,
+                Ok(crate::Request::Save{cfg})=>saved.push(cfg.languages),
+                _=>{report=serde_json::from_str::<serde_json::Value>(&data).ok();*flow=ControlFlow::Exit;}
+            }
+        }
+    });
+    let report = report.expect("UI did not respond");
+    assert!(author);
+    assert_eq!(report["href"], "https://t.me/xchessman");
+    assert_eq!(
+        report["queries"],
+        serde_json::json!([["python"], ["cpp"], ["python"], ["rust"], ["csharp"], []])
+    );
+    assert_eq!(saved.len(), 3);
+    assert!(saved[0].contains(&Language::Python) && saved[0].contains(&Language::Laravel));
+    assert!(saved[1].contains(&Language::Swift) && saved[1].contains(&Language::Python));
+    assert_eq!(saved[2].len(), CATALOG.len());
+}
 use std::sync::LazyLock;
 static ENGINE: LazyLock<Engine> = LazyLock::new(Engine::new);
 fn full(text: &str) -> String {

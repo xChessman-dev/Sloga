@@ -23,7 +23,7 @@
  </nav>
  <div class="aside-foot">
   <div class="shortcut"><div><kbd>Shift</kbd><b>+</b><kbd>Shift</kbd></div><span>Отменить правку</span></div>
-  <div class="local" data-i="ShieldCheck">Всё локально</div>
+  <a id="author" href="https://t.me/xchessman" rel="noopener noreferrer" aria-label="by xChessman в Telegram" title="Открыть @xchessman в Telegram"><span class="plane" data-i="Send"></span><span class="credit">by <b>xChessman</b></span><svg class="ico out" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
  </div>
 </aside>
 <main>
@@ -82,15 +82,30 @@
  <section class="view" id="coding" hidden>
   <article class="glass panel coding-flags" id="code-options"></article>
   <article class="glass panel stacks">
-   <div class="list-title"><h2>Языки и фреймворки</h2><button class="link" id="select-all">Выбрать все</button></div>
+   <div class="list-title"><h2>Языки и фреймворки</h2><button class="show-selected" id="only-selected" aria-pressed="false"></button></div>
    <div id="presets" role="group" aria-label="Готовые наборы"></div>
+   <div id="saved-stacks" role="group" aria-label="Мои наборы" hidden></div>
+   <div class="filters">
+    <label class="search" data-i="Search"><input type="search" id="find-language" aria-label="Найти язык или фреймворк" placeholder="Поиск по названию или расширению" spellcheck="false" autocomplete="off"></label>
+    <label class="category" data-i="ChevronDown"><select id="category" aria-label="Категория технологий">
+     <option value="">Все категории</option>
+     <option value="general">Общие</option>
+     <option value="web">Веб</option>
+     <option value="mobile">Мобильные</option>
+     <option value="systems">Системные</option>
+     <option value="data">Данные</option>
+     <option value="scripts">Скрипты</option>
+     <option value="tools">Инструменты</option>
+    </select></label>
+    <button class="link" id="select-all">Выбрать все</button>
+   </div>
    <div id="technologies" role="group" aria-label="Выбор языков и фреймворков"></div>
+   <div class="no-tech" hidden><span>Ничего не найдено</span><button class="link" id="clear-filters">Сбросить фильтры</button></div>
    <p id="stack-note" role="status"></p>
    <form id="new-stack">
     <input required maxlength="40" id="stack-name" placeholder="Название своего набора" aria-label="Название набора" spellcheck="false">
     <button class="primary" data-i="Plus" id="save-stack">Сохранить набор</button>
    </form>
-   <div id="saved-stacks" role="group" aria-label="Мои наборы" hidden></div>
   </article>
  </section>
  <section class="view" id="settings" hidden>
@@ -113,7 +128,7 @@
    <div id="settings-list"></div>
    <div class="note"><b>Shift + Shift</b> отменяет последнюю правку. Нажмите Shift дважды подряд, не удерживая другие клавиши.</div>
   </article>
-  <article class="glass panel about"><div class="list-title"><h2>Sloga <small>0.4.0</small></h2><button id="exit" class="quiet" data-i="Power">Выйти из Sloga</button></div>
+  <article class="glass panel about"><div class="list-title"><h2>Sloga <small>0.5.0</small></h2><button id="exit" class="quiet" data-i="Power">Выйти из Sloga</button></div>
    <p>Словари и нейросети работают на компьютере без интернета. Sloga сохраняет настройки и личный словарь. Тексты сообщений на диск не записываются.</p>
    <details><summary>Словари и лицензии</summary>
    <p>Отфильтрованные списки RU и EN из wordfreq 3.1.1, Robyn Speer, https://github.com/rspeer/wordfreq/. Производные данные распространяются на условиях CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/. Источники включают Wikipedia, Google Books Ngrams, Leeds Internet Corpus, ParaCrawl, OPUS OpenSubtitles 2018 (OpenSubtitles.org) и свободно доступные данные SUBTLEX, Marc Brysbaert и соавторы.</p>
@@ -124,5 +139,6 @@
  </section>
 </main>
 <div id="toast" role="status" hidden></div>
+<script type="application/json" id="catalog">/*CATALOG*/</script>
 <script>/*APP*/</script><script>/*GLASS*/</script>
 </body></html>

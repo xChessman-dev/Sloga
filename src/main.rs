@@ -21,7 +21,7 @@ use tray_icon::{
     menu::{Menu, MenuEvent, MenuItem},
 };
 use windows::{
-    Win32::UI::WindowsAndMessaging::*,
+    Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::*},
     core::{PCWSTR, w},
 };
 use wry::{NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
@@ -30,6 +30,7 @@ use wry::{NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtWindow
 #[serde(tag = "cmd", rename_all = "camelCase")]
 enum Request {
     Ready,
+    Author,
     Drag,
     Hide,
     Minimize,
@@ -70,6 +71,20 @@ fn main() {
             );
         }
     }
+}
+
+fn page_html() -> serde_json::Result<String> {
+    let html = include_str!("../ui/index.html")
+        .replace("<!--SKY-->", include_str!("../ui/sky.svg"))
+        .replace("/*GLASS*/", include_str!("../ui/glass.js"))
+        .replace("<!--ICONS-->", include_str!("../ui/icons.svg"))
+        .replace("<!--LICENSE-->", include_str!("../assets/Lucide-LICENSE"))
+        .replace("/*STYLE*/", include_str!("../ui/style.css"))
+        .replace("<!--LOGO-->", include_str!("../assets/logo.svg"))
+        .replace("<!--KEYS-->", include_str!("../ui/keys.svg"))
+        .replace("/*APP*/", include_str!("../ui/app.js"))
+        .replace("/*CATALOG*/", &serde_json::to_string(engine::CATALOG)?);
+    Ok(html)
 }
 
 fn launch() -> Result<(), Box<dyn std::error::Error>> {
@@ -153,15 +168,7 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
     }));
     let proxy = event_loop.create_proxy();
     let mut context = WebContext::new(Some(dir.join("WebView")));
-    let html = include_str!("../ui/index.html")
-        .replace("<!--SKY-->", include_str!("../ui/sky.svg"))
-        .replace("/*GLASS*/", include_str!("../ui/glass.js"))
-        .replace("<!--ICONS-->", include_str!("../ui/icons.svg"))
-        .replace("<!--LICENSE-->", include_str!("../assets/Lucide-LICENSE"))
-        .replace("/*STYLE*/", include_str!("../ui/style.css"))
-        .replace("<!--LOGO-->", include_str!("../assets/logo.svg"))
-        .replace("<!--KEYS-->", include_str!("../ui/keys.svg"))
-        .replace("/*APP*/", include_str!("../ui/app.js"));
+    let html = page_html()?;
     let web = WebViewBuilder::new_with_web_context(&mut context)
         .with_background_color((224, 235, 255, 255))
         .with_html(html)
@@ -208,6 +215,25 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
                 window.set_focus();
             }
             Event::Unavailable => available = false,
+            Event::Request(Request::Author) => {
+                // This command has no URL parameter. Keep WebView navigation local.
+                let result = unsafe {
+                    ShellExecuteW(
+                        None,
+                        w!("open"),
+                        w!("https://t.me/xchessman"),
+                        PCWSTR::null(),
+                        PCWSTR::null(),
+                        SW_SHOWNORMAL,
+                    )
+                };
+                if result.0 as isize <= 32 {
+                    let _ = web.evaluate_script(
+                        "toast('Не удалось открыть Telegram. Профиль @xchessman')",
+                    );
+                }
+                return;
+            }
             Event::Request(Request::Drag) => {
                 let _ = window.drag_window();
                 return;

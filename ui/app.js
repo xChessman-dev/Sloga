@@ -45,12 +45,25 @@ function toast(text){
   toastTimer=setTimeout(()=>el.hidden=true,2600);
 }
 function save(){send('save',{cfg});}
+const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+const motionOn=()=>cfg?.motion!==false&&!reduced.matches&&!document.hidden;
+function moveLens(element,value){
+  if(element.dataset.destination===String(value))return;
+  const first=element.dataset.destination===undefined;
+  element.dataset.destination=String(value);
+  window.dispatchEvent(new CustomEvent('sloga-lens',{detail:{element,value,animate:!first&&motionOn()}}));
+}
+function setRange(input){
+  const ratio=(+input.value-input.min)/(input.max-input.min);
+  input.style.setProperty('--progress',ratio);
+  $('#'+input.id+'-value').textContent=input.value+' мс';
+}
 function sync(){
   $$('#levels button').forEach((el,i)=>{
     const active=cfg.level===el.dataset.level;
     el.setAttribute('aria-pressed',String(active));
     if(active){
-      $('#levels').style.setProperty('--index',i);
+      moveLens($('#levels span'),i);
       $('#open-level span').textContent=el.textContent;
       $('#level-help').textContent=levelHelp[cfg.level];
     }
@@ -63,7 +76,8 @@ function sync(){
   document.body.classList.toggle('still',!cfg.motion);
   syncCoding();
   for(const key of ['delay','telegram_delay']){
-    $('#'+key).value=cfg[key];$('#'+key+'-value').textContent=cfg[key]+' мс';
+    const range=$('#'+key);
+    range.value=cfg[key];setRange(range);
   }
   if(!$('#words').hidden) renderWords();
 }
@@ -77,15 +91,25 @@ $$('#levels button').forEach(el=>el.onclick=()=>{
   cfg.level=el.dataset.level;
   sync();save();
 });
-const tech=[
- ['php','PHP','#7568c8'],['html','HTML','#da562c'],['css','CSS','#426be8'],['js','JavaScript','#d29a09'],['ts','TypeScript','#2074c9'],
- ['laravel','Laravel','#f34444'],['react','React','#009fc6'],['vue','Vue','#0aae80'],['java','Java','#d56720'],['rust','Rust','#955334']
-];
+const tech=JSON.parse($('#catalog').textContent);
+const colors={
+ php:'#7568c8',html:'#da562c',css:'#426be8',js:'#d29a09',ts:'#2074c9',
+ laravel:'#f34444',react:'#009fc6',vue:'#0aae80',java:'#d56720',rust:'#955334',
+ python:'#3177b6',go:'#099fc9',cpp:'#285fa3',csharp:'#7e40c3',sql:'#356094',
+ swift:'#e84f36',kotlin:'#9463ef',angular:'#df2459',svelte:'#ed5735',ruby:'#c52e45',
+ web:'#3c71dc',general:'#6c56e5',data:'#127399',mobile:'#d43d8e',scripts:'#00876e',systems:'#6073a9',tools:'#3884d4'
+};
+const languageBox=$('#technologies'),searchTech=$('#find-language'),category=$('#category');
+const selectedFilter=$('#only-selected'),bulk=$('#select-all');
+let selectedOnly=false,visibleKeys=[];
+const normalize=s=>s.toLowerCase().trim().replace(/^\./,'');
 const presets=[
  ['Laravel + React',['php','laravel','html','css','ts','react']],
  ['Laravel + Vue',['php','laravel','html','css','js','vue']],
  ['React + TS',['html','css','ts','react']],
- ['Rust + React',['rust','html','css','ts','react']]
+ ['Rust + React',['rust','html','css','ts','react']],
+ ['Python + SQL',['python','sql']],
+ ['Go + Docker',['go','dockerfile','yaml']]
 ];
 function setStack(keys){
   cfg.languages=[...new Set(keys)];
@@ -98,19 +122,66 @@ function presetButton(name,keys){
   const btn=document.createElement('button');
   btn.type='button';btn.className='stack-btn';btn.textContent=name;
   btn.title=tech.filter(([key])=>keys.includes(key)).map(([,label])=>label).join(', ');
-  btn.onclick=()=>setStack(keys);return btn;
+  btn.onclick=()=>{resetFilters();setStack(keys)};return btn;
 }
 const presetButtons=presets.map(([label,keys])=>{
   const button=presetButton(label,keys);$('#presets').append(button);return button;
 });
-for(const [key,label,color] of tech){
+const techButtons=new Map();
+for(const [key,label,group,aliases] of tech){
   const btn=document.createElement('button');
-  btn.dataset.tech=key;btn.style.setProperty('--tech',color);
-  btn.innerHTML='<i aria-hidden="true"></i>'+label+icon('Check');
+  btn.dataset.tech=key;btn.style.setProperty('--tech',colors[key]||colors[group]);
+  btn.innerHTML='<i aria-hidden="true"></i><span></span>'+icon('Check');
+  btn.querySelector('span').textContent=label;
   btn.onclick=()=>setStack(cfg.languages.includes(key)?cfg.languages.filter(k=>k!==key):[...cfg.languages,key]);
-  $('#technologies').append(btn);
+  languageBox.append(btn);
+  techButtons.set(key,{btn,terms:[key,label,...aliases.split(' ')].map(normalize)});
 }
-$('#select-all').onclick=()=>setStack(cfg.languages.length===tech.length?[]:tech.map(([key])=>key));
+function filterTech(){
+  const query=normalize(searchTech.value);
+  const keys=new Set(cfg.languages);
+  visibleKeys=[];
+  for(const [key,,group] of tech){
+    const {btn,terms}=techButtons.get(key);
+    const exact=terms.includes(query);
+    const hit=!query || exact || (query.length>1 && terms.some(s=>s.includes(query)));
+    btn.hidden=!hit || (!!category.value && category.value!==group) || (selectedOnly&&!keys.has(key));
+    btn.style.order=query && exact ? '-1' : '0';
+    const pressed=String(keys.has(key));
+    if(btn.getAttribute('aria-pressed')!==pressed)btn.setAttribute('aria-pressed',pressed);
+    if(!btn.hidden)visibleKeys.push(key);
+  }
+  selectedFilter.textContent='Выбрано '+keys.size+' из '+tech.length;
+  selectedFilter.setAttribute('aria-pressed',String(selectedOnly));
+  selectedFilter.title=selectedOnly?'Показать весь каталог':'Показать выбранные языки';
+  bulk.disabled=!visibleKeys.length;
+  const remove=visibleKeys.every(key=>keys.has(key));
+  bulk.textContent=(remove?'Снять все':'Выбрать все')+(visibleKeys.length<tech.length && visibleKeys.length?' ('+visibleKeys.length+')':'');
+  languageBox.hidden=!visibleKeys.length;
+  $('.no-tech').hidden=!!visibleKeys.length;
+}
+function resetFilters(){
+  searchTech.value='';category.value='';selectedOnly=false;languageBox.scrollTop=0;filterTech();
+}
+function changedFilter(){
+  filterTech();languageBox.scrollTop=0;
+  if(motionOn()&&!languageBox.hidden){
+    languageBox.getAnimations().forEach(a=>a.cancel());
+    languageBox.animate([{opacity:.55,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:195,easing:'cubic-bezier(.16,.76,.26,1)'});
+  }
+}
+searchTech.oninput=changedFilter;
+category.onchange=changedFilter;
+$('#clear-filters').onclick=resetFilters;
+selectedFilter.onclick=()=>{
+  selectedOnly=!selectedOnly;searchTech.value='';category.value='';changedFilter();
+};
+bulk.onclick=()=>{
+  const keys=new Set(cfg.languages);
+  const remove=visibleKeys.every(key=>keys.has(key));
+  for(const key of visibleKeys){if(remove)keys.delete(key);else keys.add(key);}
+  setStack([...keys]);
+};
 $('#new-stack').onsubmit=e=>{
   e.preventDefault();
   const name=$('#stack-name').value.trim();
@@ -123,11 +194,11 @@ function syncCoding(){
   const selected=cfg.languages;
   $('#code-options [data-flag=fix_keywords]').disabled=!cfg.code;
   $('#save-stack').disabled=!selected.length;
-  $('#select-all').textContent=selected.length===tech.length?'Снять все':'Выбрать все';
-  $$('[data-tech]').forEach(btn=>btn.setAttribute('aria-pressed',String(selected.includes(btn.dataset.tech))));
+  filterTech();
   presetButtons.forEach((btn,i)=>btn.setAttribute('aria-pressed',String(activeStack(presets[i][1]))));
   const implied=new Set();
-  const needs={laravel:['php'],react:['js','html'],ts:['js'],vue:['js','html','css']};
+  const needs={laravel:['php'],react:['js','html'],ts:['js'],vue:['js','html','css'],
+    angular:['js','ts','html','css'],svelte:['js','html','css'],scss:['css'],cpp:['c'],objectivec:['c']};
   for(const key of selected)for(const base of needs[key]||[])if(!selected.includes(base))implied.add(base);
   const included=tech.filter(([key])=>implied.has(key)).map(([,label])=>label).join(', ');
   $('#stack-note').textContent=!cfg.code?'Режим выключен. Выбор языков сохранится.':
@@ -160,19 +231,25 @@ $$('.switch').forEach(el=>el.onclick=()=>{
   if(!cfg.enabled)invalidate();
 });
 for(const key of ['delay','telegram_delay']){
-  $('#'+key).oninput=e=>$('#'+key+'-value').textContent=e.target.value+' мс';
+  $('#'+key).oninput=e=>setRange(e.target);
   $('#'+key).onchange=e=>{cfg[key]=+e.target.value;save();};
 }
 const pill=document.createElement('div');pill.id='pill';$('nav').prepend(pill);
+pill.dataset.destination='0';
 $$('nav button').forEach(el=>{
   const label=el.textContent;
   el.title=label;el.setAttribute('aria-label',label);
   el.onclick=()=>{
     if(el.hasAttribute('aria-current'))return;
+    const direction=el.offsetTop>$('nav button[aria-current]').offsetTop?1:-1;
     $$('nav button').forEach(b=>b.removeAttribute('aria-current'));
     el.setAttribute('aria-current','page');
-    pill.style.transform='translateY('+el.offsetTop+'px)';
-    $$('.view').forEach(v=>{v.hidden=v.id!==el.dataset.page;v.classList.toggle('enter',!v.hidden)});
+    moveLens(pill,el.offsetTop);
+    $$('.view').forEach(v=>{
+      v.hidden=v.id!==el.dataset.page;
+      if(!v.hidden)v.style.setProperty('--direction',direction);
+      v.classList.toggle('enter',!v.hidden);
+    });
     $('#page-title').textContent=label;$('main').scrollTop=0;
     if(el.dataset.page==='words')renderWords();
   }
@@ -182,6 +259,7 @@ for(const el of [$('#bar'),$('.brand')]){
   el.onmousedown=e=>{if(e.button===0&&!e.target.closest('button'))send(e.detail===2?'maximize':'drag')};
 }
 $('#exit').onclick=()=>send('quit');
+$('#author').onclick=e=>{e.preventDefault();send('author')};
 window.addEventListener('blur',()=>document.body.classList.add('sleep'));
 window.addEventListener('focus',()=>document.body.classList.remove('sleep'));
 document.addEventListener('keydown',e=>{if(e.ctrlKey&&['r','+','-','=','0'].includes(e.key)||e.key==='F5')e.preventDefault()});
