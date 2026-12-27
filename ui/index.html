@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="ru"><head>
+<html lang="ru" data-theme="{{THEME}}"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
-<title>Sloga</title><style>/*STYLE*/</style>
+<title>Sloga</title><style>/*STYLE*//*DARK*/</style>
 </head>
 <body>
 <!--ICONS-->
-<!--SKY--><canvas id="liquid" aria-hidden="true"></canvas>
+<!--SKY--><!--NIGHT--><canvas id="liquid" aria-hidden="true"></canvas>
 <header id="bar"><div class="chrome">
  <button data-win="minimize" title="Свернуть" aria-label="Свернуть" data-i="Minus"></button>
  <button data-win="maximize" title="Развернуть или восстановить" aria-label="Развернуть или восстановить" data-i="Square"></button>
@@ -110,6 +110,14 @@
  </section>
  <section class="view" id="settings" hidden>
   <article class="glass panel levels">
+   <div class="appearance">
+    <h2 id="theme-title">Тема оформления</h2>
+    <div id="themes" role="group" aria-labelledby="theme-title">
+     <span aria-hidden="true"></span>
+     <button data-look="light" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42m0-14.14-1.42 1.42M6.35 17.65l-1.42 1.42"/></svg>Светлая</button>
+     <button data-look="dark" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M20.9 13A9 9 0 1 1 11 3.1 7 7 0 0 0 20.9 13Z"/></svg>Тёмная</button>
+    </div>
+   </div>
    <h2 id="level-title">Режим исправлений</h2>
    <div id="levels" role="group" aria-labelledby="level-title" aria-describedby="level-help">
     <span aria-hidden="true"></span>
@@ -128,7 +136,7 @@
    <div id="settings-list"></div>
    <div class="note"><b>Shift + Shift</b> отменяет последнюю правку. Нажмите Shift дважды подряд, не удерживая другие клавиши.</div>
   </article>
-  <article class="glass panel about"><div class="list-title"><h2>Sloga <small>0.5.1</small></h2><button id="exit" class="quiet" data-i="Power">Выйти из Sloga</button></div>
+  <article class="glass panel about"><div class="list-title"><h2>Sloga <small>0.6.0</small></h2><button id="exit" class="quiet" data-i="Power">Выйти из Sloga</button></div>
    <p>Словари и нейросети работают на компьютере без интернета. Sloga сохраняет настройки и личный словарь. Тексты сообщений на диск не записываются.</p>
    <details><summary>Словари и лицензии</summary>
    <p>Отфильтрованные списки RU и EN из wordfreq 3.1.1, Robyn Speer, https://github.com/rspeer/wordfreq/. Производные данные распространяются на условиях CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/. Источники включают Wikipedia, Google Books Ngrams, Leeds Internet Corpus, ParaCrawl, OPUS OpenSubtitles 2018 (OpenSubtitles.org) и свободно доступные данные SUBTLEX, Marc Brysbaert и соавторы.</p>

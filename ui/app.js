@@ -59,6 +59,17 @@ function setRange(input){
   $('#'+input.id+'-value').textContent=input.value+' мс';
 }
 function sync(){
+  const root=document.documentElement;
+  document.body.classList.toggle('still',!cfg.motion);
+  if(root.dataset.theme!==cfg.theme){
+    root.dataset.theme=cfg.theme;
+    window.dispatchEvent(new Event('sloga-theme'));
+  }
+  $$('#themes button').forEach((el,i)=>{
+    const active=cfg.theme===el.dataset.look;
+    el.setAttribute('aria-pressed',String(active));
+    if(active)moveLens($('#themes span'),i);
+  });
   $$('#levels button').forEach((el,i)=>{
     const active=cfg.level===el.dataset.level;
     el.setAttribute('aria-pressed',String(active));
@@ -73,7 +84,6 @@ function sync(){
   $('#banner').classList.toggle('paused',!cfg.enabled);
   $('#status').textContent=cfg.enabled?'Включена':'На паузе';
   $('#apply').disabled=!cfg.enabled;
-  document.body.classList.toggle('still',!cfg.motion);
   syncCoding();
   for(const key of ['delay','telegram_delay']){
     const range=$('#'+key);
@@ -81,6 +91,16 @@ function sync(){
   }
   if(!$('#words').hidden) renderWords();
 }
+$$('#themes button').forEach(el=>el.onclick=()=>{
+  if(!cfg || cfg.theme===el.dataset.look)return;
+  const switchTheme=()=>{
+    cfg.theme=el.dataset.look;
+    sync();
+    save();
+  };
+  if(motionOn() && document.startViewTransition)document.startViewTransition(switchTheme);
+  else switchTheme();
+});
 $('#open-level').onclick=()=>{
   $('nav button[data-page=settings]').click();
   $('#levels button[aria-pressed=true]').focus({preventScroll:true});

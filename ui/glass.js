@@ -1,8 +1,11 @@
 // One resting frame per window. Wake up only for input, layout or a moving lens.
 (()=>{
- const canvas=document.getElementById('liquid'), sky=document.querySelector('.sky');
+ const canvas=document.getElementById('liquid');
+ const dark=()=>document.documentElement.dataset.theme==='dark';
+ const currentSky=()=>document.querySelector(dark()?'.sky.night':'.sky:not(.night)');
+ let sky=currentSky();
  const gl=canvas.getContext('webgl2',{alpha:true,antialias:false,depth:false,stencil:false,powerPreference:'low-power'});
- const nav=document.querySelector('#pill'),mode=document.querySelector('#levels span');
+ const nav=document.querySelector('#pill'),mode=document.querySelector('#levels span'),theme=document.querySelector('#themes span');
  const springs=new Map();
  let frame=0,last=0,until=0,ready=false,program,loc;
  const light={x:0,y:0,tx:0,ty:0,energy:0,target:0};
@@ -28,7 +31,7 @@
    if(!animate||!active()){s.value=value;s.velocity=0;place(el,s);}
    schedule();
  }
- for(const el of [nav,mode])aim(el,Number(el.dataset.destination??(el===nav?0:1)),false);
+ for(const el of [nav,mode,theme])aim(el,Number(el.dataset.destination??(el===mode||el===theme&&dark()?1:0)),false);
  window.addEventListener('sloga-lens',e=>aim(e.detail.element,e.detail.value,e.detail.animate));
  // Closed-form response of a damped spring. Changes of target retain velocity;
  // the travel distance is independent of the display refresh rate.
@@ -90,7 +93,7 @@
  document.querySelector('nav').addEventListener('click',()=>schedule(active()?480:0));
  window.addEventListener('resize',()=>schedule());
  const observer=new ResizeObserver(()=>schedule());
- const panes=[...document.querySelectorAll('aside, #pill, .shortcut, .glass, #levels span')];
+ const panes=[...document.querySelectorAll('aside, #pill, .shortcut, .glass, #levels span, #themes span')];
  for(const el of panes)observer.observe(el);
  new MutationObserver(()=>{if(!active())reset();}).observe(document.body,{attributes:true,attributeFilter:['class']});
  if(!gl)return;
@@ -106,7 +109,7 @@
    uniform vec2 screenSize, sourceSize, offset;
    uniform vec3 light, press;
    uniform vec4 box;
-   uniform float pixelRatio, radius, depth, smallLens, opacity;
+   uniform float pixelRatio, radius, depth, smallLens, opacity, night;
    out vec4 pixel;
    vec2 source(vec2 p){return (p-screenSize*.5-offset)/sourceSize+.5;}
    vec3 readSky(vec2 p,float mip){return textureLod(wallpaper,source(p),mip).rgb;}
@@ -150,10 +153,12 @@
      float fresnel=pow(slope,3.);
      float shine=pow(max(incidence,0.),4.)+.64*pow(max(-incidence,0.),7.);
      vec3 pearl=mix(vec3(.5,.82,1.),vec3(1.,.75,.97),n.x*.5+.5);
-     col=mix(col,vec3(.96,.984,1.),.18*(1.-slope));
-     col+=pearl*(.078*nearLight+.11*wave+.2*shine*slope);
-     col+=vec3(.94,.99,1.)*(edge*(.22+.48*shine)+.11*reflected*shine+.22*fresnel*nearLight);
-     col-=vec3(.119,.093,.05)*slope*(1.-shine);
+     vec3 tint=mix(vec3(.96,.984,1.),vec3(.085,.12,.23),night);
+     vec3 rim=mix(vec3(.94,.99,1.),vec3(.65,.82,1.),night);
+     col=mix(col,tint,(.18+night*.14)*(1.-slope));
+     col+=pearl*(.078*nearLight+.11*wave+.2*shine*slope)*(1.-night*.24);
+     col+=rim*(edge*(.22+.48*shine)+.11*reflected*shine+.22*fresnel*nearLight)*(1.-night*.44);
+     col-=vec3(.119,.093,.05)*slope*(1.-shine)*(1.-night*.58);
      pixel=vec4(clamp(col,0.,1.)*opacity,opacity);
    }`;
  function shader(type,source){
@@ -162,7 +167,27 @@
    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));
    return s;
  }
- const image=new Image();
+ let tex,request=0;
+ // Only the active wallpaper occupies GPU memory. Ignore stale image loads
+ // if the user switches twice before the SVG has finished decoding.
+ function loadSky(){
+   const id=++request;
+   ready=false;
+   document.body.classList.remove('liquid');
+   sky=currentSky();
+   const source=sky.cloneNode(true);
+   source.removeAttribute('style');
+   const image=new Image();
+   image.onload=()=>{
+     if(id!==request||gl.isContextLost())return;
+     gl.bindTexture(gl.TEXTURE_2D,tex);
+     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
+     gl.generateMipmap(gl.TEXTURE_2D);
+     if(gl.getError()!==gl.NO_ERROR)return;
+     ready=true;schedule();
+   };
+   image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(source));
+ }
  function init(){
    program=gl.createProgram();
    gl.attachShader(program,shader(gl.VERTEX_SHADER,vertex));
@@ -170,16 +195,13 @@
    gl.linkProgram(program);
    if(!gl.getProgramParameter(program,gl.LINK_STATUS))return;
    gl.useProgram(program);
-   loc=Object.fromEntries(['light','press','screenSize','sourceSize','offset','box','radius','depth','smallLens','opacity','pixelRatio'].map(k=>[k,gl.getUniformLocation(program,k)]));
-   const tex=gl.createTexture();
+   loc=Object.fromEntries(['light','press','screenSize','sourceSize','offset','box','radius','depth','smallLens','opacity','pixelRatio','night'].map(k=>[k,gl.getUniformLocation(program,k)]));
+   tex=gl.createTexture();
    gl.bindTexture(gl.TEXTURE_2D,tex);
-   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
-   gl.generateMipmap(gl.TEXTURE_2D);
-   if(gl.getError()!==gl.NO_ERROR)return;
-   ready=true;schedule();
+   loadSky();
  }
  function draw(w,h,now,x,y){
    const ratio=Math.min(devicePixelRatio,1.5,Math.sqrt(2350000/(w*h)));
@@ -192,6 +214,7 @@
    gl.disable(gl.SCISSOR_TEST);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
    gl.enable(gl.SCISSOR_TEST);
    gl.uniform1f(loc.pixelRatio,ratio);gl.uniform2f(loc.screenSize,w,h);
+   gl.uniform1f(loc.night,dark()?1:0);
    gl.uniform2f(loc.sourceSize,1060*cover,720*cover);gl.uniform2f(loc.offset,x,y);
    gl.uniform3f(loc.light,light.x,light.y,light.energy);
    gl.uniform3f(loc.press,press.x,press.y,Math.max(0,(now-press.start)/460));
@@ -200,7 +223,7 @@
    for(const el of panes){
      const r=el.getBoundingClientRect();
      if(!r.width||r.bottom<0||r.top>h)continue;
-     const small=el===nav||el===mode;
+     const small=el===nav||el===mode||el===theme;
      gl.scissor(Math.floor(r.x*ratio),Math.floor(height-r.bottom*ratio),Math.ceil(r.width*ratio)+1,Math.ceil(r.height*ratio)+1);
      gl.uniform4f(loc.box,r.x,r.y,r.width,r.height);
      gl.uniform1f(loc.radius,parseFloat(getComputedStyle(el).borderTopLeftRadius)||0);
@@ -215,6 +238,6 @@
    event.preventDefault();ready=false;document.body.classList.remove('liquid');
  });
  canvas.addEventListener('webglcontextrestored',init);
- image.onload=init;
- image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(sky));
+ window.addEventListener('sloga-theme',loadSky);
+ init();
 })();

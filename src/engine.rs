@@ -18,12 +18,21 @@ pub enum Level {
     Maximum,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Light,
+    Dark,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
     pub enabled: bool,
     pub spelling: bool,
     pub level: Level,
+    pub theme: Theme,
     pub punctuation: bool,
     pub capitals: bool,
     pub layout: bool,
@@ -45,6 +54,7 @@ impl Default for Settings {
             enabled: true,
             spelling: true,
             level: Level::Smart,
+            theme: Theme::Light,
             punctuation: true,
             capitals: true,
             layout: true,

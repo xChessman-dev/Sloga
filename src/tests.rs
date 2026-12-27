@@ -25,7 +25,7 @@ fn catalog_and_author_link() {
         std::env::temp_dir().join("SlogaPreview").join("Catalog"),
     ));
     let web = wry::WebViewBuilder::new_with_web_context(&mut context)
-        .with_html(crate::page_html().unwrap())
+        .with_html(crate::page_html(Theme::Light).unwrap())
         .with_navigation_handler(|s| s == "about:blank" || s.starts_with("data:text/html"))
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_ipc_handler(move |message| {
@@ -36,6 +36,7 @@ fn catalog_and_author_link() {
     let end = Instant::now() + Duration::from_secs(12);
     let mut author = false;
     let mut saved = Vec::new();
+    let mut themes = Vec::new();
     let mut report = None;
     events.run_return(|event,_,flow|{
         *flow=ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(100));
@@ -43,7 +44,7 @@ fn catalog_and_author_link() {
         if let Event::UserEvent(data)=event {
             match serde_json::from_str::<crate::Request>(&data){
                 Ok(crate::Request::Ready)=>{
-                    let state=serde_json::json!({"cfg":Settings::default(),"available":true});
+                    let state=serde_json::json!({"cfg":Settings{motion:false,..Settings::default()},"available":true});
                     web.evaluate_script(&format!("window.receive({state});")).unwrap();
                     web.evaluate_script(r#"
                        (()=>{
@@ -64,15 +65,22 @@ fn catalog_and_author_link() {
                          document.getElementById('select-all').click();
                          document.getElementById('clear-filters').click();
                          document.getElementById('select-all').click();
+                         const looks=['dark','light'].map(theme=>{
+                            document.querySelector('[data-look='+theme+']').click();
+                            return [document.documentElement.dataset.theme,
+                              document.querySelector('#themes [aria-pressed=true]').dataset.look,
+                              getComputedStyle(document.querySelector('.sky.night')).display!=='none',
+                              getComputedStyle(document.querySelector('.sky:not(.night)')).display!=='none'];
+                         });
                          window.ipc.postMessage(JSON.stringify({
                             href:author.href,credit:author.textContent,icons:author.querySelectorAll('svg,img').length,
-                            category:getComputedStyle(document.getElementById('category')).appearance,queries
+                            category:getComputedStyle(document.getElementById('category')).appearance,queries,looks
                          }));
                        })()
                     "#).unwrap();
                 }
                 Ok(crate::Request::Author)=>author=true,
-                Ok(crate::Request::Save{cfg})=>saved.push(cfg.languages),
+                Ok(crate::Request::Save{cfg})=>{themes.push(cfg.theme);saved.push(cfg.languages);},
                 _=>{report=serde_json::from_str::<serde_json::Value>(&data).ok();*flow=ControlFlow::Exit;}
             }
         }
@@ -87,7 +95,15 @@ fn catalog_and_author_link() {
         report["queries"],
         serde_json::json!([["python"], ["cpp"], ["python"], ["rust"], ["csharp"], []])
     );
-    assert_eq!(saved.len(), 3);
+    assert_eq!(
+        report["looks"],
+        serde_json::json!([
+            ["dark", "dark", true, false],
+            ["light", "light", false, true]
+        ])
+    );
+    assert_eq!(saved.len(), 5);
+    assert_eq!(themes[3..], [Theme::Dark, Theme::Light]);
     assert!(saved[0].contains(&Language::Python) && saved[0].contains(&Language::Laravel));
     assert!(saved[1].contains(&Language::Swift) && saved[1].contains(&Language::Python));
     assert_eq!(saved[2].len(), CATALOG.len());
@@ -446,6 +462,7 @@ fn older_settings_keep_user_preferences() {
     let cfg: Settings = serde_json::from_str(r#"{"delay":1200,"words":{"првет":""}}"#).unwrap();
     assert_eq!(cfg.delay, 1200);
     assert_eq!(cfg.telegram_delay, 350);
+    assert_eq!(cfg.theme, Theme::Light);
     assert!(cfg.words.contains_key("првет"));
 }
 #[test]
@@ -533,9 +550,12 @@ fn persists_preferences_and_only_explicit_words() {
     cfg.words.insert("тк".into(), "так как".into());
     app.set(cfg.clone()).unwrap();
     cfg.delay = 1000;
+    cfg.theme = Theme::Dark;
     app.set(cfg.clone()).unwrap();
     let restored = App::new(Some(path.clone())).unwrap();
     assert_eq!(cfg, restored.config());
+    let page = crate::page_html(restored.config().theme).unwrap();
+    assert!(page.contains(r#"<html lang="ru" data-theme="dark">"#));
     std::fs::remove_file(path).unwrap();
 }
 

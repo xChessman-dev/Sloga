@@ -6,7 +6,7 @@ mod engine;
 mod tests;
 
 use app::App;
-use engine::{Mode, Settings};
+use engine::{Mode, Settings, Theme};
 use serde::Deserialize;
 use std::path::PathBuf;
 use tao::{
@@ -73,9 +73,20 @@ fn main() {
     }
 }
 
-fn page_html() -> serde_json::Result<String> {
+fn page_html(theme: Theme) -> serde_json::Result<String> {
+    // Paint the saved palette before the first WebView frame, including on restart.
     let html = include_str!("../ui/index.html")
+        .replace(
+            "{{THEME}}",
+            if theme == Theme::Dark {
+                "dark"
+            } else {
+                "light"
+            },
+        )
         .replace("<!--SKY-->", include_str!("../ui/sky.svg"))
+        .replace("<!--NIGHT-->", include_str!("../ui/night.svg"))
+        .replace("/*DARK*/", include_str!("../ui/dark.css"))
         .replace("/*GLASS*/", include_str!("../ui/glass.js"))
         .replace("<!--ICONS-->", include_str!("../ui/icons.svg"))
         .replace("<!--LICENSE-->", include_str!("../assets/Lucide-LICENSE"))
@@ -168,9 +179,13 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
     }));
     let proxy = event_loop.create_proxy();
     let mut context = WebContext::new(Some(dir.join("WebView")));
-    let html = page_html()?;
+    let theme = app.config().theme;
+    let html = page_html(theme)?;
     let web = WebViewBuilder::new_with_web_context(&mut context)
-        .with_background_color((224, 235, 255, 255))
+        .with_background_color(match theme {
+            Theme::Light => (224, 235, 255, 255),
+            Theme::Dark => (10, 15, 33, 255),
+        })
         .with_html(html)
         .with_devtools(false)
         .with_default_context_menus(false)
