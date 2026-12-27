@@ -3,6 +3,223 @@ use super::{
     Correction, EN, Engine, Mode, RU, RU_LETTERS, Settings, coding, protected_line, upper_first,
 };
 
+pub(super) struct LayoutWord {
+    pub bytes: usize,
+    pub mapped: String,
+    pub lang: u16,
+    anchor: bool,
+    plausible: bool,
+    stop: bool,
+}
+
+impl Engine {
+    fn layout_candidate(&self, chunk: &str, cfg: &Settings) -> Option<LayoutWord> {
+        let front = chunk.trim_start_matches(['«', '"', '“', '(', '—', '‘']);
+        let core =
+            front.trim_end_matches(|c: char| c.is_whitespace() || ".,!?…;:»”\")".contains(c));
+        if core.is_empty()
+            || core.len() > 64
+            || acronym(core)
+            || (core.chars().skip(1).any(char::is_uppercase) && !upper(core))
+        {
+            return None;
+        }
+        let key = core.to_lowercase();
+        if self.names.contains_key(&key)
+            || cfg.words.contains_key(&key)
+            || matches!(
+                key.as_str(),
+                "i" | "a"
+                    | "ok"
+                    | "lol"
+                    | "idk"
+                    | "brb"
+                    | "thx"
+                    | "тг"
+                    | "хз"
+                    | "крч"
+                    | "щас"
+                    | "спс"
+            )
+        {
+            return None;
+        }
+        let source = self.rank.get(key.as_str()).copied();
+        if core.chars().count() > 1 && source.is_some_and(|rank| rank < 1000) {
+            return None;
+        }
+        if cfg.personalize && cfg.memory.preferred(&key).is_some() {
+            return None;
+        }
+        let (bytes, mapped, lang, anchor) = if let Some((bytes, mapped)) =
+            self.punctuated_layout(front)
+        {
+            (bytes, mapped, 0x419, true)
+        } else {
+            if !plain_word(core) {
+                return None;
+            }
+            let (mapped, lang) = Self::map_layout(&key)?;
+            let target = self
+                .rank
+                .get(mapped.as_str())
+                .copied()
+                .unwrap_or(usize::MAX);
+            let name = self.names.contains_key(&mapped);
+            let len = core.chars().count();
+            let anchor = source.is_none() && (name || target <= Self::layout_limit(len));
+            if !anchor {
+                // Short tokens can be genuine words on either keyboard. They
+                // need support from their neighbours and a common destination.
+                let short_key = len <= 2
+                    && matches!(
+                        mapped.as_str(),
+                        "я" | "а"
+                            | "и"
+                            | "с"
+                            | "к"
+                            | "в"
+                            | "у"
+                            | "о"
+                            | "ты"
+                            | "мы"
+                            | "он"
+                            | "же"
+                            | "на"
+                            | "не"
+                            | "за"
+                            | "по"
+                            | "да"
+                            | "бы"
+                            | "то"
+                            | "от"
+                            | "до"
+                            | "но"
+                            | "ну"
+                            | "из"
+                            | "во"
+                            | "ее"
+                            | "её"
+                            | "вы"
+                            | "ли"
+                            | "ка"
+                            | "i"
+                            | "a"
+                            | "hi"
+                            | "am"
+                            | "is"
+                            | "it"
+                            | "to"
+                            | "on"
+                            | "do"
+                            | "we"
+                            | "or"
+                            | "my"
+                            | "be"
+                            | "in"
+                            | "at"
+                            | "as"
+                            | "me"
+                            | "no"
+                            | "of"
+                            | "he"
+                            | "an"
+                            | "by"
+                            | "so"
+                            | "if"
+                            | "go"
+                            | "up"
+                            | "us"
+                            | "ok"
+                    );
+                if len <= 2 && !short_key
+                    || len >= 3 && !name && target > if source.is_some() { 1200 } else { 120_000 }
+                {
+                    return None;
+                }
+                if let Some(rank) = source
+                    && rank < target.saturating_mul(8)
+                {
+                    return None;
+                }
+            }
+            (core.len(), mapped, lang, anchor)
+        };
+        let plausible = core.chars().count() >= 2
+            && self
+                .rank
+                .get(mapped.as_str())
+                .is_some_and(|&rank| rank <= 300)
+            && source.is_none_or(|r| r > 5000);
+        Some(LayoutWord {
+            bytes,
+            mapped,
+            lang,
+            anchor,
+            plausible,
+            stop: front[bytes..].contains(['.', '!', '?', '…', ';', ':']),
+        })
+    }
+
+    // Only form runs with a single target language. Real words, names, code
+    // and personal exclusions split the run. Whitespace is never rewritten.
+    pub(super) fn layout_groups(&self, chunks: &[&str], cfg: &Settings) -> Vec<Option<LayoutWord>> {
+        if !cfg.layout || chunks.len() < 2 {
+            return Vec::new();
+        }
+        let mut words: Vec<Option<LayoutWord>> =
+            std::iter::repeat_with(|| None).take(chunks.len()).collect();
+        let mut run: Vec<(usize, LayoutWord)> = Vec::new();
+        let finish = |run: &mut Vec<(usize, LayoutWord)>, words: &mut [Option<LayoutWord>]| {
+            let strong = run.iter().any(|(_, w)| w.anchor);
+            let likely = run.iter().filter(|(_, w)| w.plausible).count();
+            if run.len() >= 2 && (strong || likely >= 2) {
+                for (idx, word) in run.drain(..) {
+                    words[idx] = Some(word);
+                }
+            } else {
+                run.clear();
+            }
+        };
+        for (i, &chunk) in chunks.iter().enumerate() {
+            if chunk.trim().is_empty() && !chunk.contains('\t') {
+                continue;
+            }
+            if let Some(word) = self.layout_candidate(chunk, cfg) {
+                if run.last().is_some_and(|(_, last)| last.lang != word.lang) {
+                    finish(&mut run, &mut words);
+                }
+                let stop = word.stop;
+                run.push((i, word));
+                if stop {
+                    finish(&mut run, &mut words);
+                }
+            } else {
+                finish(&mut run, &mut words);
+            }
+        }
+        finish(&mut run, &mut words);
+        words
+    }
+
+    pub(super) fn layout_not_code(&self, text: &str, cfg: &Settings) -> bool {
+        if !cfg.layout
+            || !text.contains(['[', ']', ';', '\x60'])
+            || text.contains('[') && text.contains(']')
+            || text.matches('\x60').count() > 1
+        {
+            return false;
+        }
+        let token = text.trim();
+        if token.starts_with([';', '[', '\x60']) && self.punctuated_layout(token).is_some() {
+            return true;
+        }
+        let chunks: Vec<_> = text.split_whitespace().collect();
+        let group = self.layout_groups(&chunks, cfg);
+        !group.is_empty() && group.iter().all(Option::is_some)
+    }
+}
+
 fn acronym(raw: &str) -> bool {
     matches!(
         raw,
@@ -260,7 +477,7 @@ impl Engine {
     // with US English. Keep a trailing mark unless the dictionary needs it.
     pub(super) fn punctuated_layout(&self, token: &str) -> Option<(usize, String)> {
         let body = token.trim_end_matches(|c: char| c.is_whitespace() || "!?…:»”\")".contains(c));
-        if !(4..=24).contains(&body.len())
+        if !(3..=24).contains(&body.len())
             || !body.is_ascii()
             || !body.contains([',', '.', ';', '\'', '[', ']', '\x60'])
             || body.contains('[') && body.contains(']')

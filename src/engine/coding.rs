@@ -1103,13 +1103,13 @@ impl Engine {
             let mut first = sentence_start || i > 0;
             if cfg.layout
                 && scanner.until.is_none()
-                && trimmed.starts_with([';', '[', '\x60'])
-                && self.punctuated_layout(trimmed).is_some()
+                && self.layout_not_code(trimmed, cfg)
                 && cfg.expand(line).is_none()
             {
                 let mut prose = self.prose(line, cfg, mode, first);
                 output.text.push_str(&prose.text);
                 output.language = prose.language;
+                output.joins += prose.joins;
                 output.learn.append(&mut prose.learn);
                 continue;
             }
@@ -1130,6 +1130,7 @@ impl Engine {
                     let mut prose = self.prose(intro, cfg, mode, first);
                     output.text.push_str(&prose.text);
                     output.text.push_str(": ");
+                    output.joins += prose.joins;
                     output.learn.append(&mut prose.learn);
                     scanner.code(example, cfg, mode, &mut output);
                 } else if protected_line(part) || starts_code(part) {
@@ -1138,6 +1139,7 @@ impl Engine {
                     let mut prose = self.prose(part, cfg, mode, first);
                     output.text.push_str(&prose.text);
                     output.language = prose.language;
+                    output.joins += prose.joins;
                     output.learn.append(&mut prose.learn);
                 }
                 if piece.ends_with('\u{60}') {

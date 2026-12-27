@@ -1,6 +1,7 @@
 mod agreement;
 mod coding;
 mod conversation;
+mod hyphens;
 mod keyboard;
 mod model;
 mod personal;
@@ -144,6 +145,8 @@ pub struct Correction {
     pub text: String,
     pub language: Option<u16>,
     pub caps_fixed: bool,
+    #[serde(skip)]
+    pub joins: usize,
     pub learn: Vec<String>,
 }
 
@@ -774,7 +777,7 @@ impl Engine {
         }
     }
 
-    fn layout(&self, word: &str) -> Option<(String, u16)> {
+    fn map_layout(word: &str) -> Option<(String, u16)> {
         let (from, to, lang) = if word.is_ascii() {
             (EN, RU, 0x419)
         } else {
@@ -784,12 +787,22 @@ impl Engine {
             .chars()
             .map(|c| to.chars().nth(from.chars().position(|k| k == c)?))
             .collect::<Option<_>>()?;
-        let limit = match word.chars().count() {
-            0..=2 => return None,
+        Some((mapped, lang))
+    }
+    fn layout_limit(len: usize) -> usize {
+        match len {
+            0..=2 => 0,
             3 => 1600,
             4 => 15000,
             _ => 75000,
-        };
+        }
+    }
+    fn layout(&self, word: &str) -> Option<(String, u16)> {
+        let limit = Self::layout_limit(word.chars().count());
+        if limit == 0 {
+            return None;
+        }
+        let (mapped, lang) = Self::map_layout(word)?;
         if self.rank.get(mapped.as_str()).is_some_and(|r| *r <= limit)
             || self.names.contains_key(&mapped)
         {
@@ -830,6 +843,16 @@ impl Engine {
                 None,
                 None,
             );
+        }
+        if (cfg.spelling || key.contains('-'))
+            && let Some(compound) = hyphens::fused(&key)
+        {
+            let mut word = restore_case(raw, &compound);
+            if start && cfg.capitals {
+                word = upper_first(&word);
+            }
+            let learn = (key != compound).then_some(key);
+            return (word, None, learn);
         }
         if let Some((stem, ending)) = key.rsplit_once(['\'', '’'])
             && stem.chars().all(|c| c.is_ascii_alphabetic())
@@ -1002,11 +1025,16 @@ impl Engine {
                 out.text.push_str(raw_line);
                 continue;
             }
+            if !cfg.code && protected_line(raw_line) && !self.layout_not_code(raw_line, cfg) {
+                out.text.push_str(raw_line);
+                continue;
+            }
             let body = prose_body(raw_line);
             let tail = &raw_line[body.len()..];
             let line_start = out.text.len();
             let line = self.repair_spaces(body, cfg, mode);
             let chunks: Vec<_> = line.split_inclusive(char::is_whitespace).collect();
+            let groups = self.layout_groups(&chunks, cfg);
             let last = chunks.iter().rposition(|w| !w.trim().is_empty());
             let mut items: Vec<(String, String, bool)> = Vec::new();
             let mut sentence = sentence_start || i > 0;
@@ -1016,20 +1044,38 @@ impl Engine {
                     .trim_end_matches(|c: char| c.is_whitespace() || ".,!?…;:»”\")".contains(c));
                 let prefix = &chunk[..chunk.len() - front.len()];
                 let check_word = mode != Mode::Boundary || Some(j) == last;
-                let punctuated =
-                    if cfg.layout && check_word && !cfg.words.contains_key(&core.to_lowercase()) {
-                        self.punctuated_layout(front)
-                    } else {
-                        None
-                    };
-                let core = punctuated.as_ref().map_or(core, |(len, _)| &front[..*len]);
+                let grouped = groups.get(j).and_then(Option::as_ref);
+                let punctuated = if grouped.is_none()
+                    && cfg.layout
+                    && check_word
+                    && !cfg.words.contains_key(&core.to_lowercase())
+                {
+                    self.punctuated_layout(front)
+                } else {
+                    None
+                };
+                let core = if let Some(g) = grouped {
+                    &front[..g.bytes]
+                } else {
+                    punctuated.as_ref().map_or(core, |(len, _)| &front[..*len])
+                };
                 let suffix = &front[core.len()..];
                 if core.is_empty() {
                     items.push((chunk.to_string(), String::new(), false));
                     continue;
                 }
                 let typo = core.to_lowercase();
-                let (word, lang, learn) = if let Some((_, mapped)) = punctuated {
+                let (word, lang, learn) = if let Some(g) = grouped {
+                    let mut word = restore_case(core, &g.mapped);
+                    if cfg.capitals {
+                        if let Some(name) = self.names.get(&g.mapped) {
+                            word = name.to_string();
+                        } else if sentence || g.mapped == "i" {
+                            word = upper_first(&word);
+                        }
+                    }
+                    (word, Some(g.lang), None)
+                } else if let Some((_, mapped)) = punctuated {
                     let mapped = if cfg.capitals && sentence {
                         upper_first(&mapped)
                     } else {
@@ -1110,6 +1156,7 @@ impl Engine {
                 items.push((decorated, word.to_lowercase(), ending));
                 sentence = ending;
             }
+            out.joins += self.join_compounds(&mut items, cfg, sentence_start || i > 0);
             if mode.punctuate() && cfg.punctuation {
                 self.conversational_commas(&mut items);
             }

@@ -884,15 +884,17 @@ struct Undo {
     element: IUIAutomationElement,
     keyboard: KeyboardChange,
 }
-// A correction can expand a word into a phrase, but cannot remove words
-// or replace them with runs of spaces. Undo uses an exact stored snapshot.
-fn preserves_words(before: &str, after: &str) -> bool {
+// Count only explicit space-to-hyphen joins vouched for by the engine.
+fn preserves_words(before: &str, after: &str, joins: usize) -> bool {
     let words = |s: &str| s.split_whitespace().count();
     let spaces = |s: &str| s.chars().filter(|c| c.is_whitespace()).count();
-    let Some(added) = words(after).checked_sub(words(before)) else {
+    if joins > spaces(before) || joins > after.matches('-').count() {
+        return false;
+    }
+    let Some(added) = (words(after) + joins).checked_sub(words(before)) else {
         return false;
     };
-    spaces(after) == spaces(before) + added
+    spaces(after) + joins == spaces(before) + added
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Job {
@@ -1221,7 +1223,9 @@ impl Session {
         }
         let template = job == Job::Boundary && cfg.expand(suffix).is_some();
         if !app.enabled()
-            || !template && job != Job::Accept && !preserves_words(&field.text, &result.text)
+            || !template
+                && job != Job::Accept
+                && !preserves_words(&field.text, &result.text, result.joins)
             || !current(hwnd, self.stamp)
         {
             return None;
