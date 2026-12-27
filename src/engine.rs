@@ -2,6 +2,8 @@ mod agreement;
 mod coding;
 mod conversation;
 mod model;
+mod personal;
+pub use personal::{Activity, Memory, Profile, Transform, valid_app};
 mod recovery;
 mod spacing;
 use agreement::Expectation;
@@ -47,6 +49,14 @@ pub struct Settings {
     pub telegram_delay: u64,
     pub apps: BTreeMap<String, bool>,
     pub words: BTreeMap<String, String>,
+    pub other_apps: bool,
+    pub profiles: BTreeMap<String, Profile>,
+    pub templates: BTreeMap<String, String>,
+    pub suggestions: bool,
+    pub personalize: bool,
+    pub statistics: bool,
+    pub memory: Memory,
+    pub local_model: String,
 }
 
 impl Default for Settings {
@@ -69,6 +79,18 @@ impl Default for Settings {
             telegram_delay: 350,
             apps: [
                 "codex.exe",
+                "chatgpt.exe",
+                "vk.exe",
+                "discord.exe",
+                "whatsapp.exe",
+                "slack.exe",
+                "ms-teams.exe",
+                "outlook.exe",
+                "code.exe",
+                "cursor.exe",
+                "vivaldi.exe",
+                "librewolf.exe",
+                "thunderbird.exe",
                 "telegram.exe",
                 "chrome.exe",
                 "msedge.exe",
@@ -83,6 +105,29 @@ impl Default for Settings {
             .map(|name| (name.into(), true))
             .collect(),
             words: BTreeMap::new(),
+            other_apps: true,
+            profiles: BTreeMap::from([
+                ("telegram.exe".into(), Profile::Chat),
+                ("vk.exe".into(), Profile::Chat),
+                ("codex.exe".into(), Profile::Technical),
+                ("winword.exe".into(), Profile::Formal),
+                ("code.exe".into(), Profile::Programming),
+                ("cursor.exe".into(), Profile::Programming),
+            ]),
+            templates: [
+                (";пр", "Привет, как дела?"),
+                (";спс", "Спасибо большое!"),
+                (";др", "С днём рождения!"),
+                (";дата", "{дата}"),
+            ]
+            .into_iter()
+            .map(|(a, b)| (a.into(), b.into()))
+            .collect(),
+            suggestions: true,
+            personalize: false,
+            statistics: true,
+            memory: Memory::default(),
+            local_model: String::new(),
         }
     }
 }
@@ -209,6 +254,12 @@ fn explicit(word: &str) -> Option<&'static str> {
             "привет"
         }
         "перевет" => "привет",
+        "незнаю" => "не знаю",
+        "непонимаю" => "не понимаю",
+        "нехочу" => "не хочу",
+        "немогу" => "не могу",
+        "невижу" => "не вижу",
+        "придет" => "придёт",
         "кка" | "какк" | "каак" => "как",
         "ыт" => "ты",
         "хзщ" | "хзз" => "хз",
@@ -421,6 +472,8 @@ fn comma(prev: &str, current: &str, next: &str, index: usize, first: &str) -> bo
         || (matches!(
             current,
             "что"
+                | "че"
+                | "чё"
                 | "как"
                 | "когда"
                 | "где"
@@ -502,6 +555,17 @@ fn comma(prev: &str, current: &str, next: &str, index: usize, first: &str) -> bo
                 | "главное"
                 | "смотри"
         ))
+        || (matches!(prev, "не знаю" | "не понимаю" | "не вижу")
+            && matches!(
+                current,
+                "что" | "как" | "че" | "чё" | "кто" | "где" | "когда" | "почему" | "зачем"
+            ))
+        || (first == "если"
+            && matches!(prev, "хочешь" | "хотите" | "сможешь" | "сможете")
+            && matches!(
+                current,
+                "давай" | "можем" | "можно" | "я" | "мы" | "приходи" | "пойдём" | "пойдем"
+            ))
         || (current == "потому что")
         || (index == 1
             && matches!(first, "hey" | "hi" | "hello")
@@ -746,6 +810,19 @@ impl Engine {
                 None,
             );
         }
+        if cfg.personalize
+            && let Some(literal) = cfg.memory.preferred(&key)
+        {
+            return (
+                if literal == key {
+                    raw.to_string()
+                } else {
+                    literal.to_string()
+                },
+                None,
+                None,
+            );
+        }
         let mixed =
             raw.chars().skip(1).any(char::is_uppercase) && !raw.chars().all(char::is_uppercase);
         let same_alphabet = raw.chars().all(|c| c.is_ascii_alphabetic())
@@ -797,6 +874,26 @@ impl Engine {
         let mut lang = None;
         let known = self.rank.contains_key(key.as_str()) || self.names.contains_key(&key);
         if cfg.spelling
+            && key == "нравиться"
+            && matches!(
+                context.prev,
+                "мне" | "тебе" | "нам" | "им" | "ему" | "ей" | "вам"
+            )
+            && !matches!(
+                context.older,
+                "должно" | "может" | "будет" | "начало" | "стало"
+            )
+        {
+            value = "нравится".into();
+        } else if cfg.spelling
+            && key == "нравится"
+            && matches!(
+                context.prev,
+                "будет" | "начинает" | "стало" | "должно" | "может" | "начало"
+            )
+        {
+            value = "нравиться".into();
+        } else if cfg.spelling
             && key == "ello"
             && start
             && (is_address(context.next) || context.next == "world")
@@ -860,6 +957,15 @@ impl Engine {
         mode: Mode,
         sentence_start: bool,
     ) -> Correction {
+        if cfg.enabled
+            && matches!(mode, Mode::ChatBoundary | Mode::Boundary)
+            && let Some(text) = cfg.expand(input)
+        {
+            return Correction {
+                text,
+                ..Default::default()
+            };
+        }
         if cfg.enabled && cfg.code {
             return self.with_code(input, cfg, mode, sentence_start);
         }

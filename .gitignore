@@ -1,3 +1,9 @@
 /target/
 /bin/
 /*.zip
+/*.json
+/.env*
+/.idea/
+/.vscode/
+*.pdb
+**/__pycache__/

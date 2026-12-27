@@ -1051,6 +1051,11 @@ impl Scanner {
 }
 
 impl Engine {
+    pub fn keywords_only(&self, text: &str, cfg: &Settings, mode: Mode) -> Correction {
+        let mut output = Correction::default();
+        Scanner::default().code(text, cfg, mode, &mut output);
+        output
+    }
     pub(super) fn with_code(
         &self,
         input: &str,
