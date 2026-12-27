@@ -175,6 +175,45 @@ struct Field {
     start: bool,
 }
 
+const TELEGRAM: &str = "telegram.exe";
+const MAX_CONTEXT: usize = 180;
+
+fn text_at_caret(before: &str, count: usize, telegram: bool) -> Option<(String, bool)> {
+    let line = before.rsplit(['\r', '\n', '\u{2028}', '\u{2029}']).next()?;
+    // Telegram represents inline emoji, stickers and some rich objects by
+    // U+FFFC. Only the plain text *after* such an object is safe to replace.
+    let plain = if telegram {
+        line.rsplit(|c: char| {
+            c == '\u{fffc}' || c.len_utf16() != 1 || c == '\u{200d}' || c == '\u{fe0f}'
+        })
+        .next()?
+    } else {
+        line
+    };
+    let drop_count = plain.chars().count().saturating_sub(count);
+    let start = drop_count == 0
+        && !line[..line.len() - plain.len()]
+            .chars()
+            .any(char::is_alphabetic)
+        || drop_count > 0
+            && plain
+                .chars()
+                .nth(drop_count - 1)
+                .is_some_and(|c| ".!?…".contains(c));
+    let mut text: String = plain.chars().skip(drop_count).collect();
+    if drop_count > 0 && !plain.chars().nth(drop_count - 1)?.is_whitespace() && !start {
+        text = text[text.find(char::is_whitespace)?..].to_string();
+    }
+    if text.trim().is_empty()
+        || text
+            .chars()
+            .any(|c| c.is_control() || c.len_utf16() != 1 || c == '\u{fffc}')
+    {
+        return None;
+    }
+    Some((text, start))
+}
+
 fn field(uia: &IUIAutomation, limit: usize, app: &str) -> Option<Field> {
     unsafe {
         let element = uia.GetFocusedElement().ok()?;
@@ -256,13 +295,13 @@ fn field(uia: &IUIAutomation, limit: usize, app: &str) -> Option<Field> {
             .GetText(2)
             .ok()?
             .to_string()
-            .trim_matches(['\n', '\r'])
+            .trim_matches(['\n', '\r', '\u{2028}', '\u{2029}'])
             .is_empty()
         {
             return None;
         }
         let range = caret.Clone().ok()?;
-        let count = limit.min(180);
+        let count = limit.min(MAX_CONTEXT);
         range
             .MoveEndpointByUnit(
                 TextPatternRangeEndpoint_Start,
@@ -271,25 +310,7 @@ fn field(uia: &IUIAutomation, limit: usize, app: &str) -> Option<Field> {
             )
             .ok()?;
         let before = range.GetText(384).ok()?.to_string();
-        let line = before.rsplit(['\r', '\n']).next()?;
-        let drop_count = line.chars().count().saturating_sub(count);
-        let start = drop_count == 0
-            || line
-                .chars()
-                .take(drop_count)
-                .last()
-                .is_some_and(|c| ".!?…".contains(c));
-        let mut text: String = line.chars().skip(drop_count).collect();
-        if drop_count > 0 && !line.chars().nth(drop_count - 1)?.is_whitespace() && !start {
-            text = text[text.find(' ')?..].to_string();
-        }
-        if text.is_empty()
-            || text
-                .chars()
-                .any(|c| c.is_control() || c.len_utf16() != 1 || c == '\u{fffc}')
-        {
-            return None;
-        }
+        let (text, start) = text_at_caret(&before, count, app == TELEGRAM)?;
         Some(Field {
             element,
             caret,
@@ -315,7 +336,7 @@ fn replace(
     new: &str,
     app: &str,
 ) -> Option<Field> {
-    if new.chars().count() > 180 || new.trim().is_empty() || field.text == new {
+    if new.chars().count() > MAX_CONTEXT || new.trim().is_empty() || field.text == new {
         return None;
     }
     let common = field
@@ -396,7 +417,16 @@ fn replace(
             notepad::commit(hwnd, stamp, &old_tail, &new_tail)?;
         } else {
             range.Select().ok()?;
-            if !current(hwnd, stamp)
+            // Some Qt providers return success even when the editor rejected
+            // the selection. Never inject text unless that exact range is live.
+            let selected = app != TELEGRAM
+                || pattern
+                    .GetSelection()
+                    .and_then(|ranges| ranges.GetElement(0))
+                    .and_then(|r| r.Compare(&range))
+                    .is_ok_and(|same| same.as_bool());
+            if !selected
+                || !current(hwnd, stamp)
                 || SendInput(&keys, size_of::<INPUT>() as i32) != keys.len() as u32
             {
                 if GetForegroundWindow() == hwnd
@@ -540,14 +570,15 @@ impl Session {
             Action::Reset => (),
             Action::Back => {
                 self.count = self.count.saturating_sub(1);
-                self.pending = None;
+                self.pending =
+                    (self.count > 0).then_some((s.now + Duration::from_millis(delay), Job::Pause));
                 self.history.clear();
                 self.preserved.clear();
                 self.last_shift = None;
                 self.shift_tap = false;
             }
             Action::Edit | Action::Space => {
-                self.count = (self.count + 1).min(180);
+                self.count = (self.count + 1).min(MAX_CONTEXT);
                 self.shift_tap = false;
                 self.last_shift = None;
                 let space = matches!(s.action, Action::Space);
@@ -570,11 +601,31 @@ impl Session {
             return None;
         }
         let name = process_name(hwnd)?;
+        self.apply_in(app, uia, job, &name, |word| {
+            let _ = proxy.send_event(Event::Learn(word));
+        })
+    }
+    fn apply_in(
+        &mut self,
+        app: &App,
+        uia: &IUIAutomation,
+        job: Job,
+        name: &str,
+        learn: impl FnOnce(String),
+    ) -> Option<()> {
+        let hwnd = HWND(self.hwnd as _);
         let cfg = app.config();
-        if !cfg.enabled || !cfg.apps.get(&name).copied().unwrap_or(false) {
+        if !cfg.enabled || !cfg.apps.get(name).copied().unwrap_or(false) {
             return None;
         }
-        let field = field(uia, self.count, &name)?;
+        // Qt can change the number of characters independently of keyboard
+        // events. Re-read the end of the active draft instead of counting keys.
+        let limit = if name == TELEGRAM {
+            MAX_CONTEXT
+        } else {
+            self.count
+        };
+        let field = field(uia, limit, name)?;
         if job == Job::Undo {
             let undo = self.history.last()?;
             if !unsafe {
@@ -594,7 +645,7 @@ impl Session {
                     .chars()
                     .skip(undo.after.chars().count())
                     .collect::<String>();
-            let after = replace(uia, hwnd, self.stamp, &field, &restored, &name)?;
+            let after = replace(uia, hwnd, self.stamp, &field, &restored, name)?;
             if cfg.motion {
                 wave::show(hwnd, self.stamp, &after, &field.text, true);
             }
@@ -604,7 +655,7 @@ impl Session {
             if let Some(word) = &undo.learn
                 && cfg.learn
             {
-                let _ = proxy.send_event(Event::Learn(word.to_owned()));
+                learn(word.to_owned());
             }
             self.count = restored.chars().count();
             self.preserved = restored;
@@ -614,10 +665,10 @@ impl Session {
         if job == Job::Boundary && !field.text.ends_with([' ', '\u{a0}']) {
             return None;
         }
-        let mode = if job == Job::Boundary {
-            Mode::Boundary
-        } else {
-            Mode::Pause
+        let mode = match (job, name) {
+            (Job::Boundary, TELEGRAM) => Mode::ChatBoundary,
+            (Job::Boundary, _) => Mode::Boundary,
+            _ => Mode::Pause,
         };
         let suffix = field
             .text
@@ -643,9 +694,13 @@ impl Session {
             return None;
         }
         let prior = layout(hwnd).0 as u16;
-        let Some(after) = replace(uia, hwnd, self.stamp, &field, &result.text, &name) else {
+        let Some(after) = replace(uia, hwnd, self.stamp, &field, &result.text, name) else {
             if GENERATION.load(Ordering::Relaxed) == self.stamp {
-                self.count = 0;
+                // Keep the scheduled pause for an independent read of the
+                // current draft. Do not retry the old replacement blindly.
+                if name != TELEGRAM || job != Job::Boundary {
+                    self.count = 0;
+                }
                 self.history.clear();
                 self.preserved.clear();
             }
@@ -674,6 +729,8 @@ impl Session {
 
 fn worker(app: App, proxy: &EventLoopProxy<Event>, uia: &IUIAutomation, rx: Receiver<Signal>) {
     let mut session = Session::default();
+    let mut timing_window = None;
+    let mut telegram = false;
     loop {
         let wait = session
             .pending
@@ -681,7 +738,11 @@ fn worker(app: App, proxy: &EventLoopProxy<Event>, uia: &IUIAutomation, rx: Rece
             .unwrap_or(Duration::from_secs(60));
         match rx.recv_timeout(wait) {
             Ok(signal) => {
-                let (enabled, delay) = app.state();
+                if app.enabled() && timing_window != Some(signal.hwnd) {
+                    timing_window = Some(signal.hwnd);
+                    telegram = process_name(HWND(signal.hwnd as _)).as_deref() == Some(TELEGRAM);
+                }
+                let (enabled, delay) = app.state(telegram);
                 if enabled {
                     session.signal(signal, delay);
                 } else {
@@ -694,12 +755,14 @@ fn worker(app: App, proxy: &EventLoopProxy<Event>, uia: &IUIAutomation, rx: Rece
                     session.apply(&app, proxy, uia, mode);
                     if mode == Job::Boundary && app.enabled() {
                         session.pending = Some((
-                            Instant::now() + Duration::from_millis(app.state().1),
+                            session.last.unwrap_or_else(Instant::now)
+                                + Duration::from_millis(app.state(telegram).1),
                             Job::Pause,
                         ));
                     }
                 } else {
                     session = Session::default();
+                    timing_window = None;
                 }
             }
         }

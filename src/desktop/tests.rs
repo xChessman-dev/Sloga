@@ -1,4 +1,5 @@
 use super::*;
+mod qt;
 
 #[test]
 fn refuse_lost_words_and_inserted_spaces() {

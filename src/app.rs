@@ -27,15 +27,21 @@ impl App {
     pub fn config(&self) -> Settings {
         self.settings.read().unwrap().clone()
     }
-    pub fn state(&self) -> (bool, u64) {
+    pub fn state(&self, telegram: bool) -> (bool, u64) {
         let s = self.settings.read().unwrap();
-        (s.enabled, s.delay.clamp(400, 2000))
+        let delay = if telegram {
+            s.telegram_delay.clamp(200, 1500)
+        } else {
+            s.delay.clamp(400, 2000)
+        };
+        (s.enabled, delay)
     }
     pub fn enabled(&self) -> bool {
-        self.state().0
+        self.settings.read().unwrap().enabled
     }
     pub fn set(&self, mut cfg: Settings) -> std::io::Result<()> {
         cfg.delay = cfg.delay.clamp(400, 2000);
+        cfg.telegram_delay = cfg.telegram_delay.clamp(200, 1500);
         cfg.apps
             .retain(|name, _| Settings::default().apps.contains_key(name));
         cfg.words.retain(|k, v| {

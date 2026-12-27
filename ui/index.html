@@ -81,12 +81,14 @@
  <section class="view" id="settings" hidden>
   <article class="glass panel">
    <h2>Ввод и поведение</h2>
-   <div class="timing"><label for="delay">Пауза перед пунктуацией</label><output id="delay-value" for="delay"></output></div>
+   <div class="timing"><label for="telegram_delay">Пауза в Telegram Desktop</label><output id="telegram_delay-value" for="telegram_delay"></output></div>
+   <input type="range" min="200" max="1500" step="50" id="telegram_delay">
+   <div class="timing"><label for="delay">Пауза в остальных приложениях</label><output id="delay-value" for="delay"></output></div>
    <input type="range" min="400" max="2000" step="50" id="delay">
    <div id="settings-list"></div>
    <div class="note"><b>Shift + Shift</b> отменяет последнюю правку. Нажмите Shift дважды подряд, не удерживая другие клавиши.</div>
   </article>
-  <article class="glass panel about"><div class="list-title"><h2>Sloga <small>0.2.0</small></h2><button id="exit" class="quiet" data-i="Power">Выйти из Sloga</button></div>
+  <article class="glass panel about"><div class="list-title"><h2>Sloga <small>0.2.1</small></h2><button id="exit" class="quiet" data-i="Power">Выйти из Sloga</button></div>
    <p>Словари и правила работают без интернета. В настройках сохраняются только ваши предпочтения и личный словарь.</p>
    <details><summary>Словари и лицензии</summary>
    <p>Отфильтрованные списки RU и EN из wordfreq 3.1.1, Robyn Speer, https://github.com/rspeer/wordfreq/. Производные данные распространяются на условиях CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/. Источники включают Wikipedia, Google Books Ngrams, Leeds Internet Corpus, ParaCrawl, OPUS OpenSubtitles 2018 (OpenSubtitles.org) и свободно доступные данные SUBTLEX, Marc Brysbaert и соавторы.</p>

@@ -13,6 +13,7 @@ pub struct Settings {
     pub learn: bool,
     pub motion: bool,
     pub delay: u64,
+    pub telegram_delay: u64,
     pub apps: BTreeMap<String, bool>,
     pub words: BTreeMap<String, String>,
 }
@@ -29,6 +30,7 @@ impl Default for Settings {
             learn: true,
             motion: true,
             delay: 850,
+            telegram_delay: 350,
             apps: [
                 "telegram.exe",
                 "chrome.exe",
@@ -58,8 +60,14 @@ pub struct Correction {
 #[derive(Copy, Clone, PartialEq)]
 pub enum Mode {
     Boundary,
+    ChatBoundary,
     Pause,
     Full,
+}
+impl Mode {
+    fn punctuate(self) -> bool {
+        matches!(self, Self::Pause | Self::Full)
+    }
 }
 
 const EN: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,./";
@@ -91,6 +99,17 @@ fn restore_case(original: &str, corrected: &str) -> String {
 }
 
 fn protected_line(text: &str) -> bool {
+    let plain;
+    let text = if text.contains("://") || text.contains('@') {
+        plain = text
+            .split_whitespace()
+            .filter(|s| !s.contains("://") && !s.contains('@'))
+            .collect::<Vec<_>>()
+            .join(" ");
+        plain.as_str()
+    } else {
+        text
+    };
     [
         "=>",
         "->",
@@ -132,16 +151,32 @@ fn protected_line(text: &str) -> bool {
         }
     }) || text.contains([
         '{', '}', '_', '$', '\\', '[', ']', '~', '|', '^', '=', '<', '>', '\u{60}',
-    ]) || text.trim_start().starts_with(['/', '#', '@'])
+    ]) || text.trim_start().starts_with(['/', '#'])
 }
 
 fn explicit(word: &str) -> Option<&'static str> {
     Some(match word {
-        "превет" | "првиет" | "приветт" | "привте" | "приет" | "приыет" | "пирвет" => {
+        "превет" | "првиет" | "приветт" | "привте" | "приет" | "приыет" | "пирвет" | "првет"
+        | "пивет" | "привт" | "привкт" | "приевет" | "превит" | "привнт" | "приветс" => {
             "привет"
         }
+        "кка" | "какк" | "каак" => "как",
+        "прохо" | "плхо" | "плозо" | "плхоо" => "плохо",
+        "пунктуция" | "пунктуацыя" => "пунктуация",
+        "пунктуцию" | "пунктуацыю" => "пунктуацию",
+        "ошипка" | "ошыбка" => "ошибка",
+        "ошипки" | "ошыбки" => "ошибки",
+        "придеш" | "придёш" => "придёшь",
+        "пишеш" => "пишешь",
+        "живеш" | "живёш" => "живёшь",
+        "идеш" | "идёш" => "идёшь",
+        "поедеш" => "поедешь",
+        "скажеш" => "скажешь",
+        "поможеш" => "поможешь",
+        "приедеш" => "приедешь",
+        "работаеш" => "работаешь",
         "сегодян" | "сегоня" | "сегодя" | "сеогдня" | "сегоднч" | "сегдня" | "сиводня"
-        | "севодня" => "сегодня",
+        | "севодня" | "сегодн" => "сегодня",
         "завтро" | "звтра" | "завтар" => "завтра",
         "спосибо" | "спасибр" | "спсаибо" | "спасбио" | "спаисбо" => {
             "спасибо"
@@ -352,6 +387,22 @@ fn comma(prev: &str, current: &str, next: &str, index: usize, first: &str) -> bo
                 | "знал"
                 | "знаешь"
                 | "знаем"
+                | "узнать"
+                | "узнал"
+                | "узнала"
+                | "спросил"
+                | "спросила"
+                | "спрошу"
+                | "спроси"
+                | "интересно"
+                | "видел"
+                | "слышала"
+                | "забыла"
+                | "пиши"
+                | "забудь"
+                | "уточни"
+                | "посмотри"
+                | "проверь"
                 | "сказал"
                 | "сказала"
                 | "говорит"
@@ -432,7 +483,7 @@ fn comma(prev: &str, current: &str, next: &str, index: usize, first: &str) -> bo
         || (current == "пожалуйста" && !matches!(prev, "и" | "ну" | "скажи-ка"))
         || (prev == "пожалуйста" && !matches!(current, "и" | "или"))
         || (matches!(first, "если" | "когда")
-            && index >= 3
+            && index >= 2
             && matches!(
                 current,
                 "то" | "напиши" | "позвони" | "скажи" | "дай" | "заходи"
@@ -452,12 +503,53 @@ fn question(line: &str) -> bool {
         || tail.starts_with("hello,")
         || tail.starts_with("hi,")
         || tail.starts_with("hey,");
-    if clause != tail && !greeting && !is_address(tail.split(',').next().unwrap_or("")) {
+    let address = tail.split(',').next().unwrap_or("");
+    if clause != tail
+        && !greeting
+        && !is_address(address)
+        && !matches!(address, "а" | "ну" | "слушай")
+    {
         return false;
     }
     let simplified = clause.split_whitespace().collect::<Vec<_>>().join(" ");
+    let phrase = simplified.strip_prefix("а ").unwrap_or(&simplified);
+    let bare = [" сегодня", " сейчас", " там", " завтра", " вечером", " уже"]
+        .iter()
+        .find_map(|s| phrase.strip_suffix(s))
+        .unwrap_or(phrase);
+    if [
+        "что ты ",
+        "почему ты ",
+        "когда ты ",
+        "когда мы ",
+        "где ты ",
+        "куда ты ",
+        "сколько стоит ",
+        "во сколько ",
+        "как там ",
+        "ты можешь ",
+        "ты сможешь ",
+        "можешь ли ты ",
+        "ты знаешь ",
+        "ты будешь ",
+        "ты сегодня будешь ",
+        "ты завтра будешь ",
+        "ты не знаешь ",
+        "can you ",
+        "could you ",
+        "do you ",
+        "did you ",
+        "are you ",
+        "how do you ",
+    ]
+    .iter()
+    .any(|prefix| phrase.starts_with(prefix) && phrase.len() > prefix.len())
+        && !phrase.contains([',', ':', ';'])
+    {
+        return true;
+    }
     matches!(
-        simplified.as_str(),
+        bare,
         "как дела"
             | "как ты"
             | "как у тебя дела"
@@ -473,6 +565,36 @@ fn question(line: &str) -> bool {
             | "который час"
             | "ты на связи"
             | "как у вас дела"
+            | "как твои дела"
+            | "как ваши дела"
+            | "что у тебя нового"
+            | "чем занимаешься"
+            | "чем занят"
+            | "что ты делаешь"
+            | "что делаете"
+            | "где ты"
+            | "как у тебя"
+            | "как сам"
+            | "как сама"
+            | "как прошла встреча"
+            | "как прошла тренировка"
+            | "ты свободен"
+            | "ты свободна"
+            | "ты занят"
+            | "ты занята"
+            | "ты на работе"
+            | "когда будешь"
+            | "когда приедешь"
+            | "когда придёшь"
+            | "когда придешь"
+            | "ты придёшь"
+            | "ты придешь"
+            | "ты идёшь"
+            | "ты идешь"
+            | "ты будешь"
+            | "ты понял"
+            | "ты поняла"
+            | "how are you doing"
             | "что случилось"
             | "ты как"
             | "how are you"
@@ -530,7 +652,7 @@ impl Engine {
     fn typo(&self, word: &str) -> Option<String> {
         let mut chars: Vec<_> = word.chars().collect();
         let n = chars.len();
-        if !(5..=20).contains(&n) {
+        if !(4..=20).contains(&n) {
             return None;
         }
         let alphabet = if word.is_ascii() {
@@ -562,10 +684,12 @@ impl Engine {
             }
             let orig = chars.remove(i);
             let double = chars.get(i) == Some(&orig) || i > 0 && chars[i - 1] == orig;
-            test(&chars, if double { 1 } else { 5 });
+            if n > 4 || double {
+                test(&chars, if double { 1 } else { 5 });
+            }
             chars.insert(i, orig);
         }
-        if n >= 6 {
+        if n >= 5 {
             for i in 0..=n {
                 for letter in alphabet.chars() {
                     chars.insert(i, letter);
@@ -579,8 +703,18 @@ impl Engine {
                 }
             }
         }
-        (best.0 < if n < 6 { 8000 } else { 44000 } && second > best.0.saturating_mul(2))
-            .then_some(best.1)
+        // Rare inflected forms are safe candidates for a missing letter or a
+        // transposition when no other one-edit word exists in the dictionary.
+        let unique_long = n >= 8 && second == usize::MAX && !best.1.is_empty() && {
+            let size = best.1.chars().count();
+            size == n + 1 || (size == n && best.0 <= self.rank[best.1.as_str()] + 150)
+        };
+        let threshold = match n {
+            4 => 1500,
+            5 => 8000,
+            _ => 44000,
+        };
+        (unique_long || (best.0 < threshold && second > best.0.saturating_mul(2))).then_some(best.1)
     }
 
     fn word(
@@ -675,7 +809,7 @@ impl Engine {
             }
             let mut chunks: Vec<_> = line.split_inclusive(char::is_whitespace).collect();
             let last = chunks.iter().rposition(|w| !w.trim().is_empty());
-            let mut items = Vec::new();
+            let mut items: Vec<(String, String, bool)> = Vec::new();
             let mut sentence = sentence_start || i > 0;
             for (j, chunk) in chunks.drain(..).enumerate() {
                 let front = chunk.trim_start_matches(['«', '"', '“', '(', '—', '‘']);
@@ -687,12 +821,48 @@ impl Engine {
                     items.push((chunk.to_string(), String::new(), false));
                     continue;
                 }
-                let (word, lang, learn) = if mode != Mode::Boundary || Some(j) == last {
+                let typo = core.to_lowercase();
+                let check_word = mode != Mode::Boundary || Some(j) == last;
+                let (word, lang, learn) = if check_word
+                    && cfg.spelling
+                    && !cfg.words.contains_key(&typo)
+                    && matches!(
+                        typo.as_str(),
+                        "дила" | "дла" | "делв" | "длеа" | "деал" | "делп" | "делы"
+                    )
+                    && items
+                        .iter()
+                        .rev()
+                        .take_while(|p| !p.2)
+                        .filter(|p| !p.1.is_empty())
+                        .take(3)
+                        .any(|p| p.1 == "как")
+                {
+                    (restore_case(core, "дела"), None, Some(typo))
+                } else if check_word {
                     self.word(core, sentence, cfg)
                 } else {
                     (core.to_string(), None, None)
                 };
-                if let Some(k) = learn {
+                // A short hesitation is not proof the last word has ended.
+                // Wait for a delimiter before supplying a missing ending.
+                let unfinished = mode == Mode::Pause
+                    && suffix.is_empty()
+                    && Some(j) == last
+                    && lang.is_none()
+                    && learn.is_some()
+                    && word.to_lowercase().starts_with(&core.to_lowercase())
+                    && word.len() > core.len();
+                let word = if unfinished {
+                    if sentence && cfg.capitals {
+                        upper_first(core)
+                    } else {
+                        core.to_string()
+                    }
+                } else {
+                    word
+                };
+                if let Some(k) = learn.filter(|_| !unfinished) {
                     out.learn = if out.learn.is_none() {
                         Some(k)
                     } else {
@@ -721,19 +891,23 @@ impl Engine {
                 let next = items.get(j + 1).map(|p| p.1.as_str()).unwrap_or_default();
                 // A greeting followed by a separate direct question gets its own sentence.
                 // Keep spacing and any punctuation the writer has already supplied.
-                if mode != Mode::Boundary
+                if mode.punctuate()
                     && cfg.punctuation
-                    && index == 2
-                    && matches!(
-                        first,
-                        "привет"
-                            | "здравствуй"
-                            | "здравствуйте"
-                            | "hi"
-                            | "hello"
-                            | "hey"
-                    )
-                    && (previous == "мир" || is_address(previous))
+                    && ((index == 2
+                        && matches!(
+                            first,
+                            "привет"
+                                | "здравствуй"
+                                | "здравствуйте"
+                                | "hi"
+                                | "hello"
+                                | "hey"
+                        )
+                        && (previous == "мир" || is_address(previous)))
+                        || (matches!(
+                            lower.as_str(),
+                            "что" | "как" | "где" | "когда" | "чем" | "ты"
+                        ) && question(out.text.rsplit('\n').next().unwrap_or(""))))
                     && !line.trim_end().ends_with('!')
                     && out.text.trim_end().ends_with(char::is_alphabetic)
                     && !items[j..]
@@ -747,7 +921,12 @@ impl Engine {
                             .join(" "),
                     )
                 {
-                    out.text.insert(out.text.trim_end().len(), '!');
+                    let mark = if is_address(previous) || previous == "мир" {
+                        '!'
+                    } else {
+                        '?'
+                    };
+                    out.text.insert(out.text.trim_end().len(), mark);
                     first = lower;
                     index = 0;
                     if cfg.capitals {
@@ -757,12 +936,16 @@ impl Engine {
                         continue;
                     }
                 }
-                if mode != Mode::Boundary
+                if mode.punctuate()
                     && cfg.punctuation
                     && index > 0
                     && out.text.ends_with([' ', '\u{a0}'])
                     && out.text.trim_end().ends_with(char::is_alphabetic)
-                    && comma(previous, lower, next, index, first)
+                    && (comma(previous, lower, next, index, first)
+                        || index == 2
+                            && first == "может"
+                            && previous == "быть"
+                            && !matches!(lower.as_str(), "и" | "или" | "что"))
                 {
                     out.text.insert(out.text.trim_end().len(), ',');
                 }
@@ -771,7 +954,7 @@ impl Engine {
                 index = if *end { 0 } else { index + 1 };
             }
             if cfg.punctuation
-                && mode != Mode::Boundary
+                && mode.punctuate()
                 && question(out.text.rsplit('\n').next().unwrap_or(""))
             {
                 out.text.insert(out.text.trim_end().len(), '?');

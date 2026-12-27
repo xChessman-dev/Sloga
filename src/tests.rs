@@ -51,6 +51,46 @@ fn spelling() {
     }
 }
 #[test]
+fn chat_typos_and_questions() {
+    for (input, expected) in [
+        ("в тг прохо работает", "В тг плохо работает"),
+        (
+            "проверь пунктуцию и исправления",
+            "Проверь пунктуацию и исправления",
+        ),
+        ("првет кка длеа", "Привет, как дела?"),
+        ("привет как дила", "Привет, как дела?"),
+        ("превет как у тебя дла", "Привет, как у тебя дела?"),
+        (
+            "привет как дела что делаешь",
+            "Привет, как дела? Что делаешь?",
+        ),
+        ("саш как дела", "Саш, как дела?"),
+        ("как у тебя дела сегодня", "Как у тебя дела сегодня?"),
+        (
+            "подскажи пожалуйста когда ты будешь дома",
+            "Подскажи, пожалуйста, когда ты будешь дома",
+        ),
+        ("я надеюсь что ты придеш", "Я надеюсь, что ты придёшь"),
+        ("привет как ты там", "Привет, как ты там?"),
+        (
+            "я хочу узнать как у тебя дела",
+            "Я хочу узнать, как у тебя дела",
+        ),
+        ("он спросил как дела", "Он спросил, как дела"),
+        ("может быть завтра", "Может быть, завтра"),
+        ("ты сегодян будеш дома", "Ты сегодня будешь дома?"),
+        ("я думаю что прохо написал", "Я думаю, что плохо написал"),
+        (
+            "вот ссылка https://example.com/a_b",
+            "Вот ссылка https://example.com/a_b",
+        ),
+    ] {
+        assert_eq!(full(input), expected, "{input}");
+        assert_eq!(full(expected), expected, "second pass: {input}");
+    }
+}
+#[test]
 fn layout() {
     for (input, output) in [
         ("ghbdtn rfr ltkf", "Привет, как дела?"),
@@ -80,6 +120,44 @@ fn boundaries() {
         "сегодня "
     );
     assert_eq!(full("привет  \nпока  "), "Привет  \nПока  ");
+}
+#[test]
+fn chat_boundaries_and_partial_words() {
+    let settings = Settings::default();
+    let check = |input: &str, mode| ENGINE.correct(input, &settings, mode, true);
+    assert_eq!(
+        check("я провреил сегодян почту ", Mode::ChatBoundary).text,
+        "Я проверил сегодня почту "
+    );
+    assert_eq!(check("я сегодн", Mode::Pause).text, "Я сегодн");
+    assert_eq!(check("Я сегодн ", Mode::ChatBoundary).text, "Я сегодня ");
+    assert_eq!(
+        check("Я думаю что всё хорошо ", Mode::ChatBoundary).text,
+        "Я думаю что всё хорошо "
+    );
+    assert_eq!(
+        check("Я думаю что всё хорошо ", Mode::Pause).text,
+        "Я думаю, что всё хорошо "
+    );
+    assert_eq!(
+        check("fn main() { let x = true; }", Mode::ChatBoundary).text,
+        "fn main() { let x = true; }"
+    );
+    assert_eq!(
+        check("Я знаю как дела у тебя", Mode::Pause).text,
+        "Я знаю, как дела у тебя"
+    );
+    assert_eq!(
+        check("когда придёшь напиши", Mode::Pause).text,
+        "Когда придёшь, напиши"
+    );
+}
+#[test]
+fn older_settings_keep_user_preferences() {
+    let cfg: Settings = serde_json::from_str(r#"{"delay":1200,"words":{"првет":""}}"#).unwrap();
+    assert_eq!(cfg.delay, 1200);
+    assert_eq!(cfg.telegram_delay, 350);
+    assert!(cfg.words.contains_key("првет"));
 }
 #[test]
 fn protected() {

@@ -42,7 +42,9 @@ function sync(){
   $('#status').textContent=cfg.enabled?'Включена':'На паузе';
   $('#apply').disabled=!cfg.enabled;
   document.body.classList.toggle('still',!cfg.motion);
-  $('#delay').value=cfg.delay;$('#delay-value').textContent=cfg.delay+' мс';
+  for(const key of ['delay','telegram_delay']){
+    $('#'+key).value=cfg[key];$('#'+key+'-value').textContent=cfg[key]+' мс';
+  }
   if(!$('#words').hidden) renderWords();
 }
 $$('.switch').forEach(el=>el.onclick=()=>{
@@ -51,8 +53,10 @@ $$('.switch').forEach(el=>el.onclick=()=>{
   obj[k]=!obj[k];sync();save();
   if(!cfg.enabled)invalidate();
 });
-$('#delay').oninput=e=>$('#delay-value').textContent=e.target.value+' мс';
-$('#delay').onchange=e=>{cfg.delay=+e.target.value;save();};
+for(const key of ['delay','telegram_delay']){
+  $('#'+key).oninput=e=>$('#'+key+'-value').textContent=e.target.value+' мс';
+  $('#'+key).onchange=e=>{cfg[key]=+e.target.value;save();};
+}
 const pill=document.createElement('div');pill.id='pill';$('nav').prepend(pill);
 $$('nav button').forEach(el=>{
   const label=el.textContent;
