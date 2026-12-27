@@ -58,6 +58,14 @@ enum Request {
         input: String,
         mode: String,
         start: bool,
+        #[serde(default)]
+        caps_span: usize,
+    },
+    EditorApplied {
+        id: u32,
+    },
+    EditorUndo {
+        id: u32,
     },
     Learn {
         words: Vec<String>,
@@ -220,6 +228,8 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
         desktop::start(app.clone(), event_loop.create_proxy());
     }
     let mut palette = None;
+    let mut pending_editor = None;
+    let mut editor_history: Vec<(u32, desktop::KeyboardChange)> = Vec::new();
     let mut flush_at = None;
     let mut available = true;
     let mut ready = false;
@@ -340,11 +350,26 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
             Event::Learn(words) | Event::Request(Request::Learn { words }) => {
                 changed = cfg.remember_undo(words);
             }
+            Event::Request(Request::EditorApplied{id})=>{
+                if let Some((request,keys))=pending_editor.take() && request==id && app.enabled(){
+                    let change=desktop::PendingKeys::apply(keys);
+                    if editor_history.len()>=16{editor_history.remove(0);}
+                    editor_history.push((id,change));
+                }
+                return;
+            }
+            Event::Request(Request::EditorUndo{id})=>{
+                if let Some(pos)=editor_history.iter().position(|(key,_)|*key==id) && app.enabled(){
+                    editor_history.remove(pos).1.undo_editor(window.hwnd());
+                }
+                return;
+            }
             Event::Request(Request::Correct {
                 id,
                 input,
                 mode,
                 start,
+                caps_span,
             }) => {
                 if input.len() > 8192 {
                     return;
@@ -354,7 +379,12 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
                     "pause" => Mode::Pause,
                     _ => Mode::Full,
                 };
-                let corrected = app.engine.correct(&input, &cfg, which, start);
+                let live=matches!(which,Mode::Pause|Mode::Boundary);
+                let span=if mode=="all" {input.chars().count()}else if live{caps_span.min(input.chars().count())}else{0};
+                let corrected=app.engine.correct_input(&input,&cfg,which,start,span);
+                pending_editor=if live && !preview && input!=corrected.text {
+                    desktop::PendingKeys::editor(window.hwnd(),corrected.language.filter(|_|cfg.switch_layout),corrected.caps_fixed).map(|keys|(id,keys))
+                }else{None};
                 let hint=if which==Mode::Pause {app.engine.suggest(&corrected.text,&cfg)} else {None};
                 send(serde_json::json!({"id":id,"result":corrected,"hint":hint}));
                 return;

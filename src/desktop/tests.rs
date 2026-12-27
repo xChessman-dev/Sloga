@@ -3,9 +3,9 @@ mod qt;
 
 // Each fixture owns its UIA apartment. Release its proxies before starting
 // the next provider, even if a test assertion unwinds.
-struct TestCom;
+pub(super) struct TestCom;
 impl TestCom {
-    fn start() -> Self {
+    pub(super) fn start() -> Self {
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
         }

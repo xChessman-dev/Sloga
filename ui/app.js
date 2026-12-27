@@ -6,7 +6,16 @@ const editor=$('#editor'), undoButton=$('#undo');
 let cfg, seq=0, pending, toastTimer, pauseTimer, sample=0, kept='';
 const edits=[];
 const examples=[editor.value,'провреь `retrun $user;` и напши ответ','cosnt [user, setUser] = useSatte(null);','Привет, мир ка кдела?','мы поехал домой','она пришл домой','я хочу написат письмо','ты работаеш','привет мир как дела','helo alex i think we can finish it tomorow','ghbdtn rfr ltkf','я сегодян поеду к максиму в москву','если будешь дома напиши','я думаю что UserController уже работает'];
-let demo=true;
+let demo=true,capsSpan=0,capsDown=false,keepCaps=false;
+editor.addEventListener('keydown',e=>{
+  capsDown=e.getModifierState('CapsLock');
+  if(e.key==='CapsLock'||!capsDown||e.ctrlKey||e.altKey||e.metaKey||e.key.startsWith('Arrow')){
+    capsSpan=0;
+    if(e.key==='CapsLock'||!capsDown)keepCaps=false;
+  }
+});
+editor.addEventListener('blur',()=>{capsSpan=0;capsDown=false;});
+editor.addEventListener('pointerdown',()=>{capsSpan=0;});
 const levelHelp={
  careful:'Исправляет очевидные опечатки. Не меняет грамматическую форму знакомых слов.',
  smart:'Восстанавливает пропущенные буквы и подбирает окончания по смыслу фразы.',
@@ -45,6 +54,8 @@ rows('#code-options',[
  ['fix_keywords','Исправлять ключевые слова','SpellCheck','Только явные опечатки в выбранных языках, например retrun → return.']
 ]);
 rows('#settings-list',[
+  ['smart_caps','Случайный Caps Lock','CaseSensitive','Исправлять регистр обычных фраз и выключать Caps Lock после замены. Короткие фразы и знакомые аббревиатуры сохраняются.'],
+  ['switch_layout','Переключать язык клавиатуры','Languages','После исправления раскладки продолжать ввод на нужном языке. При вставке язык останется прежним.'],
   ['suggestions','Подсказывать продолжение','Keyboard','Tab принимает подсказку у курсора, Esc скрывает её.'],
   ['personalize','Обучаться на моём вводе','BookOpen','Хранить на этом ПК отдельные слова, опечатки и пары слов. После трёх повторов Sloga учитывает новое имя или слово.'],
   ['statistics','Считать статистику','Timer','Считать слова, исправления, отмены и сэкономленные нажатия.'],
@@ -93,6 +104,7 @@ function sync(){
     }
   });
   $$('[data-flag]').forEach(el=>el.setAttribute('aria-checked',String(cfg[el.dataset.flag])));
+  $('[data-flag=switch_layout]').disabled=!cfg.layout;
   programRows();
   renderTemplates();
   if(document.activeElement!==$('#local-model'))$('#local-model').value=cfg.local_model;
@@ -399,7 +411,7 @@ function check(mode){
  if(mode!=='all' && (editor.selectionStart!==editor.value.length||editor.selectionEnd!==editor.selectionStart))return;
  const prefix=mode!=='all' && editor.value.startsWith(kept)?kept:'';
  pending={id:++seq,original:editor.value,mode,prefix};
- send('correct',{id:seq,input:editor.value.slice(prefix.length),mode,start:!prefix||/[.!?]\s*$/.test(prefix)});
+ send('correct',{id:seq,caps_span:keepCaps?0:capsSpan,input:editor.value.slice(prefix.length),mode,start:!prefix||/[.!?]\s*$/.test(prefix)});
 }
 function undo(){
  invalidate();
@@ -407,6 +419,8 @@ function undo(){
  if(!previous)return;
  if(editor.value.startsWith(previous.text)){
    const oldValue=editor.value;
+   if(previous.id&&editor.value===previous.text)send('editorUndo',{id:previous.id});
+   if(previous.caps){capsSpan=0;keepCaps=true;}
    editor.value=previous.original+editor.value.slice(previous.text.length);
    sweep(oldValue,editor.value,true);
    kept=editor.value;
@@ -431,6 +445,9 @@ editor.oninput=e=>{
  if(edits.length&&!editor.value.startsWith(edits.at(-1).text)){edits.length=0;undoButton.disabled=true}
  $('#result').textContent='';
  const pasted=e.inputType==='insertFromPaste';
+ if(capsDown&&e.inputType==='insertText')capsSpan+=Array.from(e.data||'').length;
+ else if(e.inputType==='deleteContentBackward')capsSpan=Math.max(0,capsSpan-1);
+ else capsSpan=0;
  if(!pasted && /\s$/u.test(editor.value))check('space');
  pauseTimer=setTimeout(()=>check(pasted?'paste':'pause'),cfg.delay);
 };
@@ -603,10 +620,12 @@ window.receive=msg=>{
    return;
  }
  if(mode==='space'&&/(?:^|\s);[\p{L}\d]+\s$/u.test(original))kept=text;
- edits.push({original,text,learn:demo?[]:learn});
+ edits.push({original,text,learn:demo?[]:learn,id:msg.id,caps:msg.result.caps_fixed});
  if(edits.length>16)edits.shift();
  editor.value=text;
  editor.setSelectionRange(text.length,text.length);
+ if(msg.result.caps_fixed)capsSpan=0;
+ if(document.activeElement===editor && (msg.result.caps_fixed||msg.result.language))send('editorApplied',{id:msg.id});
  undoButton.disabled=false;
  $('#result').textContent='Исправлено';
  sweep(original,text);

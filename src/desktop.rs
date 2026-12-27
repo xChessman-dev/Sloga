@@ -2,7 +2,10 @@
 //! Actual words come exclusively from a checked, focused UI Automation range.
 mod assist;
 mod draft;
+mod keyboard_state;
 pub(crate) use assist::commit;
+use keyboard_state::caps_active;
+pub(crate) use keyboard_state::{KeyboardChange, PendingKeys};
 pub(crate) fn supported(text: &str) -> bool {
     draft::safe(text)
 }
@@ -93,6 +96,11 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
         if !key.flags.contains(LLKHF_INJECTED) {
             let up = key.flags.contains(LLKHF_UP);
             match VIRTUAL_KEY(key.vkCode as u16) {
+                VK_LSHIFT | VK_RSHIFT | VK_SHIFT if shortcut() => {
+                    if !up {
+                        notify(Action::Reset);
+                    }
+                }
                 VK_LSHIFT | VK_RSHIFT | VK_SHIFT => notify(if up {
                     Action::ShiftUp
                 } else {
@@ -852,46 +860,12 @@ fn replace(
     None
 }
 
-fn layout(hwnd: HWND) -> HKL {
-    unsafe { GetKeyboardLayout(GetWindowThreadProcessId(hwnd, None)) }
-}
-fn switch(hwnd: HWND, lang: u16) {
-    unsafe {
-        if GetForegroundWindow() != hwnd {
-            return;
-        }
-        let mut layouts = [HKL::default(); 32];
-        let n = GetKeyboardLayoutList(Some(&mut layouts));
-        if let Some(target) = layouts
-            .iter()
-            .take(n.max(0) as usize)
-            .find(|h| h.0 as u16 == lang || (lang == 0x409 && (h.0 as u16 & 0x3ff) == 9))
-        {
-            let mut info = GUITHREADINFO {
-                cbSize: size_of::<GUITHREADINFO>() as u32,
-                ..Default::default()
-            };
-            let focus = if GetGUIThreadInfo(0, &mut info).is_ok() && !info.hwndFocus.is_invalid() {
-                info.hwndFocus
-            } else {
-                hwnd
-            };
-            let _ = PostMessageW(
-                Some(focus),
-                WM_INPUTLANGCHANGEREQUEST,
-                WPARAM(0),
-                LPARAM(target.0 as isize),
-            );
-        }
-    }
-}
-
 struct Undo {
     before: String,
     after: String,
     learn: Vec<String>,
     element: IUIAutomationElement,
-    layout: Option<u16>,
+    keyboard: KeyboardChange,
 }
 // A correction can expand a word into a phrase, but cannot remove words
 // or replace them with runs of spaces. Undo uses an exact stored snapshot.
@@ -926,6 +900,8 @@ struct Session {
     hint: Option<assist::Hint>,
     activity: Option<Activity>,
     typed: usize,
+    live_chars: usize,
+    keep_caps: bool,
 }
 
 impl Session {
@@ -941,6 +917,11 @@ impl Session {
         if !matches!(s.action, Action::Accept) {
             self.hint = None;
         }
+        self.live_chars = match s.action {
+            Action::Edit | Action::Space => (self.live_chars + 1).min(MAX_CONTEXT),
+            Action::Back => self.live_chars.saturating_sub(1),
+            _ => self.live_chars,
+        };
         self.last = Some(s.now);
         self.hwnd = s.hwnd;
         self.stamp = s.stamp;
@@ -1091,9 +1072,11 @@ impl Session {
             if cfg.motion && !whole {
                 wave::show(hwnd, self.stamp, &after, &field.text, true);
             }
-            if let Some(lang) = undo.layout {
-                switch(hwnd, lang);
+            if field.text == undo.after {
+                undo.keyboard.undo(hwnd, self.stamp);
+                self.keep_caps |= undo.keyboard.restored_caps();
             }
+            self.live_chars = 0;
             if cfg.learn && !undo.learn.is_empty() {
                 learn(undo.learn.clone());
             }
@@ -1141,7 +1124,17 @@ impl Session {
         } else if profile == Profile::Programming {
             app.engine.keywords_only(suffix, &cfg, mode)
         } else {
-            app.engine.correct(
+            let caps_span = if cfg.smart_caps
+                && !self.keep_caps
+                && matches!(job, Job::Boundary | Job::Pause)
+                && self.live_chars > 0
+                && caps_active()
+            {
+                self.live_chars
+            } else {
+                0
+            };
+            app.engine.correct_input(
                 suffix,
                 &cfg,
                 mode,
@@ -1150,6 +1143,7 @@ impl Session {
                 } else {
                     prefix.trim_end().ends_with(['.', '!', '?'])
                 },
+                caps_span,
             )
         };
         result.text.insert_str(0, prefix);
@@ -1178,7 +1172,16 @@ impl Session {
         {
             return None;
         }
-        let prior = layout(hwnd).0 as u16;
+        let keyboard = if matches!(job, Job::Boundary | Job::Pause) {
+            PendingKeys::for_edit(
+                hwnd,
+                self.stamp,
+                result.language.filter(|_| cfg.switch_layout),
+                result.caps_fixed,
+            )
+        } else {
+            None
+        };
         let Some(after) = replace(uia, hwnd, self.stamp, &field, &result.text, name) else {
             if GENERATION.load(Ordering::Relaxed) == self.stamp {
                 // Keep the scheduled pause for an independent read of the
@@ -1191,11 +1194,12 @@ impl Session {
             }
             return None;
         };
+        let keyboard = keyboard.map(PendingKeys::apply).unwrap_or_default();
+        if result.caps_fixed {
+            self.live_chars = 0;
+        }
         if cfg.motion && !whole {
             wave::show(hwnd, self.stamp, &after, &field.text, false);
-        }
-        if let Some(lang) = result.language {
-            switch(hwnd, lang);
         }
         self.check = Check::Changed;
         if cfg.statistics || cfg.personalize {
@@ -1231,7 +1235,7 @@ impl Session {
             after: after.text,
             learn: result.learn,
             element: field.element,
-            layout: result.language.map(|_| prior),
+            keyboard,
         });
         Some(())
     }
