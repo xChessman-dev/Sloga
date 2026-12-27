@@ -74,7 +74,16 @@ fn catalog_and_author_link() {
                               getComputedStyle(document.querySelector('.sky:not(.night)')).display!=='none'];
                          });
                          window.receive({check:'changed',pasted:true});
-                         window.testReport={
+                         const openPage=id=>document.querySelector('[data-page="'+id+'"]').click();
+                         openPage('stats');
+                         const bars=document.querySelectorAll('#chart i').length;
+                         openPage('settings');
+                         const marker=getComputedStyle(document.querySelector('summary')).listStyleType;
+                         const startup=document.querySelector('#startup').getAttribute('aria-checked');
+                         openPage('apps');
+                         const profile=document.querySelector('[data-exe="telegram.exe"]').closest('.setting').querySelector('select').value;
+                         openPage('home');
+                         window.testReport={bars,marker,startup,profile,
                             href:author.href,credit:author.textContent,icons:author.querySelectorAll('svg,img').length,
                             status:document.querySelector('#app-list [role=status]').textContent,
                             category:getComputedStyle(document.getElementById('category')).appearance,queries,looks
@@ -107,6 +116,10 @@ fn catalog_and_author_link() {
     });
     let report = report.expect("UI did not respond");
     assert!(author);
+    assert_eq!(report["bars"], 7);
+    assert_eq!(report["marker"], "none");
+    assert_eq!(report["startup"], "false");
+    assert_eq!(report["profile"], "chat");
     assert_eq!(report["automatic"], "Исправлено");
     assert_eq!(report["manual"], "Уже исправлено");
     assert!(
@@ -700,4 +713,142 @@ fn remembers_only_reverted_words() {
             .is_empty()
     );
     assert!(!cfg.remember_undo(vec!["сгодня".into()]));
+}
+
+#[test]
+fn desktop_profiles_and_sensitive_processes() {
+    let mut cfg = Settings::default();
+    assert!(cfg.allows("my chat.exe"));
+    for s in [
+        "keepassxc.exe",
+        "bitwarden.exe",
+        "cmd.exe",
+        "pwsh.exe",
+        "explorer.exe",
+        "a/xx.exe",
+        "server.bat",
+        "windowsterminal.exe",
+    ] {
+        assert!(!cfg.allows(s), "{s}");
+    }
+    cfg.apps.insert("my chat.exe".into(), false);
+    assert!(!cfg.allows("my chat.exe"));
+    cfg.other_apps = false;
+    assert!(!cfg.allows("example.exe"));
+    cfg.apps.insert("example.exe".into(), true);
+    assert!(cfg.allows("example.exe"));
+    let formal = cfg.clone().for_program("winword.exe");
+    let chat = cfg.clone().for_program("telegram.exe");
+    assert_eq!(
+        ENGINE.correct("я щас", &formal, Mode::Full, true).text,
+        "Я сейчас"
+    );
+    assert_eq!(
+        ENGINE.correct("я щас", &chat, Mode::Full, true).text,
+        "Я щас"
+    );
+    let tech = cfg.for_program("codex.exe");
+    assert_eq!(
+        ENGINE
+            .correct("перевет как дела?", &tech, Mode::Full, true)
+            .text,
+        "Привет, как дела?"
+    );
+    assert_eq!(
+        ENGINE
+            .correct("я использую github", &tech, Mode::Full, true)
+            .text,
+        "Я использую GitHub"
+    );
+}
+#[test]
+fn corrections_in_context_and_commands() {
+    for (a, b) in [
+        ("я незнаю че делать", "Я не знаю, че делать"),
+        ("мне нравиться эта игра", "Мне нравится эта игра"),
+        ("мне будет нравиться", "Мне будет нравиться"),
+        ("если хочешь можем пойти", "Если хочешь, можем пойти"),
+        ("я думаю что он придет", "Я думаю, что он придёт"),
+    ] {
+        assert_eq!(full(a), b, "{a}");
+        assert_eq!(full(b), b);
+    }
+    let cfg = Settings::default();
+    assert_eq!(
+        ENGINE.transform("ghbdtn", &cfg, Transform::Layout),
+        "привет"
+    );
+    assert_eq!(
+        ENGINE.transform("пРИВЕТ МИР", &cfg, Transform::Case),
+        "Привет мир"
+    );
+    assert_eq!(
+        ENGINE.transform("привет как дела", &cfg, Transform::Punctuation),
+        "привет, как дела?"
+    );
+    assert_eq!(
+        ENGINE.transform("привет", &cfg, Transform::Formal),
+        "Здравствуйте"
+    );
+    assert_eq!(
+        ENGINE.correct(";пр ", &cfg, Mode::Boundary, true).text,
+        "Привет, как дела? "
+    );
+    assert_eq!(cfg.expand(";дата ").unwrap().len(), 11);
+    assert!(cfg.expand(";пр").is_none());
+    assert!(cfg.expand("const x = 1; ;пр ").is_none());
+    assert_eq!(
+        ENGINE.suggest("Давай сегодня встр", &cfg).unwrap(),
+        "етимся вечером"
+    );
+    assert_eq!(ENGINE.suggest("https://test.com/встр", &cfg), None);
+}
+#[test]
+fn portable_profile_preserves_learning_and_rejects_bad_input() {
+    let mut cfg = Settings {
+        personalize: true,
+        ..Default::default()
+    };
+    cfg.apps.insert("signal.exe".into(), false);
+    cfg.profiles.insert("signal.exe".into(), Profile::Chat);
+    cfg.words.insert("слога".into(), "Sloga".into());
+    cfg.templates
+        .insert(";почта".into(), "example@example.org".into());
+    for _ in 0..3 {
+        let mut a = Activity {
+            typed: 1,
+            changed: true,
+            typos: vec!["превет".into()],
+            ..Default::default()
+        };
+        ENGINE.observe("завтра зайди ФлюгельТест ", &mut a);
+        cfg.record(a);
+    }
+    let bytes = crate::app::pack(&cfg).unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("завтра зайди"));
+    let fresh = crate::App::new(None).unwrap();
+    fresh.restore(&bytes).unwrap();
+    assert_eq!(fresh.config(), cfg);
+    assert_eq!(
+        ENGINE.suggest("зайди фл", &fresh.config()).as_deref(),
+        Some("югельтест")
+    );
+    for bad in [
+        b"{}".as_slice(),
+        br#"{"sloga":2,"profile":{}}"#,
+        b"not a profile",
+    ] {
+        assert!(fresh.restore(bad).is_err());
+        assert_eq!(fresh.config(), cfg);
+    }
+    let mut invalid = cfg.clone();
+    invalid
+        .templates
+        .insert(";bad".into(), "send\nenter".into());
+    assert!(crate::app::pack(&invalid).is_err());
+    let mut off = Settings::default();
+    let mut a = Activity::default();
+    ENGINE.observe("test privateword", &mut a);
+    off.record(a);
+    assert!(off.memory.terms.is_empty() && off.memory.pairs.is_empty());
 }
