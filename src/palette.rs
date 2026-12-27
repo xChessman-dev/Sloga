@@ -36,6 +36,9 @@ fn open(
     proxy: &EventLoopProxy<Event>,
     target: &EventLoopWindowTarget<Event>,
 ) -> Option<Popup> {
+    if unsafe { GetForegroundWindow().0 as isize } != input.hwnd {
+        return None;
+    }
     let id = input.id;
     let cfg = app.config();
     let window = WindowBuilder::new()
@@ -76,7 +79,8 @@ fn open(
         })
         .build(&window)
         .ok()?;
-    if unsafe { GetForegroundWindow().0 as isize } != input.hwnd {
+    let foreground = unsafe { GetForegroundWindow().0 as isize };
+    if foreground != input.hwnd && foreground != window.hwnd() {
         return None;
     }
     window.set_visible(true);
@@ -147,11 +151,8 @@ pub fn handle(
                                 unsafe {
                                     let _ = SetForegroundWindow(original);
                                 }
-                                if cmd == "apply"
-                                    && cfg.enabled
-                                    && unsafe { GetForegroundWindow() } == original
-                                {
-                                    desktop::commit(*id, p.output);
+                                if cmd == "apply" && cfg.enabled && !p.output.is_empty() {
+                                    desktop::commit(*id, p.input.hwnd, p.output);
                                 }
                             }
                         }
@@ -245,4 +246,50 @@ fn local_response_only() {
     );
     assert_eq!(decode(resp.as_bytes()).as_deref(), Some("Привет"));
     assert!(decode(b"HTTP/1.1 302 Moved\r\n\r\n{}").is_none());
+}
+
+#[test]
+#[ignore = "uses a temporary WebView2 selection window"]
+fn selection_preview() {
+    use std::time::{Duration, Instant};
+    use tao::{
+        event_loop::{ControlFlow, EventLoopBuilder},
+        platform::{run_return::EventLoopExtRunReturn, windows::EventLoopBuilderExtWindows},
+    };
+    let mut events = EventLoopBuilder::<Event>::with_user_event()
+        .with_any_thread(true)
+        .build();
+    let app = App::new(None).unwrap();
+    let owner = WindowBuilder::new()
+        .with_title("Sloga — тест выделения")
+        .build(&events)
+        .unwrap();
+    owner.set_focus();
+    let proxy = events.create_proxy();
+    let mut popup = None;
+    let end = Instant::now() + Duration::from_secs(8);
+    let mut started = false;
+    let mut confirmed = false;
+    events.run_return(|event,target,flow|{
+        *flow=ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(100));
+        if Instant::now()>end{*flow=ControlFlow::Exit;return;}
+        if !started && unsafe{GetForegroundWindow().0 as isize}==owner.hwnd(){
+            started=true;
+            assert!(proxy.send_event(Event::Palette(Input{id:7,hwnd:owner.hwnd(),text:"перевет как дела?".into()})).is_ok());
+        }
+        if let TaoEvent::UserEvent(Event::PaletteAction(Action::Choose(7,cmd)))=&event && cmd=="test-ok"{
+            confirmed=true;
+            *flow=ControlFlow::Exit;
+            return;
+        }
+        handle(&event,&mut popup,&app,&proxy,target);
+        if matches!(&event,TaoEvent::UserEvent(Event::Palette(_))){assert!(popup.is_some(),"Popup creation failed");}
+        if let TaoEvent::UserEvent(Event::PaletteAction(Action::Choose(7,cmd)))=&event && cmd=="correct" {
+            let p=popup.as_ref().unwrap();
+            assert_eq!(p.output,"Привет, как дела?");
+            p.web.evaluate_script("if(!document.getElementById('apply').disabled && document.getElementById('result').textContent==='Привет, как дела?')window.ipc.postMessage('test-ok')").unwrap();
+        }
+    });
+    assert!(started, "Missing owner focus");
+    assert!(confirmed, "Selection preview was not shown");
 }

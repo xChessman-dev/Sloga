@@ -17,6 +17,7 @@ body:has(#model:not([hidden])) pre{height:92px}small{color:var(--muted)}</style>
 <button data-mode="polish">Грамотнее</button><button data-mode="formal">Официально</button><button data-mode="case">Регистр</button><button id="model" data-mode="model" {{MODEL}}>Улучшить через локальную модель</button></section>
 <pre id="result"></pre><footer><small id="state" role="status">Предпросмотр</small><button id="apply" disabled>Заменить</button></footer></main>
 <script>
+const result=document.getElementById('result'),apply=document.getElementById('apply'),cancel=document.getElementById('cancel'),state=document.getElementById('state');
 const post=action=>window.ipc.postMessage(action);
 const items=[...document.querySelectorAll('[data-mode]')];
 window.show=msg=>{result.textContent=msg.text;apply.disabled=!msg.apply;state.textContent=msg.error?'Проверьте Ollama и имя модели':msg.same?'Нет изменений':msg.apply?'Предпросмотр':'Формат текста не поддерживается'};

@@ -73,11 +73,14 @@ fn shortcut() -> bool {
         .any(pressed)
 }
 fn notify(action: Action) {
+    notify_for(action, unsafe { GetForegroundWindow().0 as isize });
+}
+fn notify_for(action: Action, hwnd: isize) {
     if let Some(q) = QUEUE.get() {
         assist::dismiss();
         let signal = Signal {
             action,
-            hwnd: unsafe { GetForegroundWindow().0 as isize },
+            hwnd,
             stamp: GENERATION.fetch_add(1, Ordering::Relaxed) + 1,
             now: Instant::now(),
         };

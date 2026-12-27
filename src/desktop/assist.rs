@@ -126,9 +126,9 @@ pub(super) struct Selection {
     field: Field,
     offset: usize,
 }
-pub(crate) fn commit(id: u64, text: String) {
+pub(crate) fn commit(id: u64, hwnd: isize, text: String) {
     *RESULT.lock().unwrap() = Some((id, text));
-    notify(Action::Apply);
+    notify_for(Action::Apply, hwnd);
 }
 fn selected(uia: &IUIAutomation, name: &str) -> Option<(Field, usize)> {
     let (element, pattern) = focused(uia, name, &mut Check::Waiting)?;
@@ -173,6 +173,19 @@ pub(super) fn dispatch(
     state: &mut Option<Selection>,
 ) -> Option<()> {
     let hwnd = HWND(signal.hwnd as _);
+    // Foreground activation across GUI threads is asynchronous. Do not retry
+    // the edit, only wait for the intended window to regain focus.
+    if matches!(signal.action, Action::Apply) {
+        for _ in 0..15 {
+            if GENERATION.load(Ordering::Relaxed) != signal.stamp {
+                return None;
+            }
+            if unsafe { GetForegroundWindow() } == hwnd {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
     let name = process_name(hwnd)?;
     if !app.config().allows(&name) {
         return None;
