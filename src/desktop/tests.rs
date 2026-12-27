@@ -86,6 +86,22 @@ fn notepad_roundtrip() {
         std::thread::sleep(Duration::from_millis(420));
         assert!(matches(input));
         let frames = wave::FRAMES.load(Ordering::Relaxed);
+        let phrase = "ривет она пришл домой";
+        assert_eq!(GetForegroundWindow(), hwnd);
+        let broken =
+            replace(&uia, hwnd, 0, &restored, phrase, "notepad.exe").expect("Insert test phrase");
+        let edit = engine.correct(
+            phrase,
+            &crate::engine::Settings::default(),
+            Mode::Full,
+            true,
+        );
+        assert_eq!(edit.text, "Привет, она пришла домой");
+        let fixed = replace(&uia, hwnd, 0, &broken, &edit.text, "notepad.exe")
+            .expect("Recover missing letters");
+        assert!(matches(&edit.text));
+        replace(&uia, hwnd, 0, &fixed, input, "notepad.exe").expect("Restore scratch document");
+        assert!(matches(input));
         eprintln!("Notepad overlay: {frames} frames in motion");
         let mut enabled = 1i32;
         if SystemParametersInfoW(

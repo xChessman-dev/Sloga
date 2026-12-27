@@ -5,7 +5,13 @@ const icon=name=>'<svg class="ico" aria-hidden="true"><use href="#i'+name+'"/></
 const editor=$('#editor'), undoButton=$('#undo');
 let cfg, seq=0, pending, toastTimer, pauseTimer, sample=0, kept='';
 const edits=[];
-const examples=[editor.value,'привет мир как дела','helo alex i think we can finish it tomorow','ghbdtn rfr ltkf','я сегодян поеду к максиму в москву','если будешь дома напиши','я думаю что UserController уже работает'];
+const examples=[editor.value,'мы поехал домой','она пришл домой','я хочу написат письмо','ты работаеш','привет мир как дела','helo alex i think we can finish it tomorow','ghbdtn rfr ltkf','я сегодян поеду к максиму в москву','если будешь дома напиши','я думаю что UserController уже работает'];
+let demo=true;
+const levelHelp={
+ careful:'Исправляет очевидные опечатки. Не меняет грамматическую форму знакомых слов.',
+ smart:'Восстанавливает пропущенные буквы и подбирает окончания по смыслу фразы.',
+ maximum:'Ищет слова даже с двумя ошибками. Чаще меняет редкие слова — дважды нажмите Shift для отмены.'
+};
 const options=[
  ['spelling','Орфография','SpellCheck'],['punctuation','Пунктуация','Quote'],
  ['capitals','Заглавные буквы','CaseSensitive'],['layout','Смена раскладки','Languages'],
@@ -36,6 +42,15 @@ function toast(text){
 }
 function save(){send('save',{cfg});}
 function sync(){
+  $$('#levels button').forEach((el,i)=>{
+    const active=cfg.level===el.dataset.level;
+    el.setAttribute('aria-pressed',String(active));
+    if(active){
+      $('#levels').style.setProperty('--index',i);
+      $('#open-level span').textContent=el.textContent;
+      $('#level-help').textContent=levelHelp[cfg.level];
+    }
+  });
   $$('[data-flag]').forEach(el=>el.setAttribute('aria-checked',String(cfg[el.dataset.flag])));
   $$('[data-exe]').forEach(el=>el.setAttribute('aria-checked',String(!!cfg.apps[el.dataset.exe])));
   $('#banner').classList.toggle('paused',!cfg.enabled);
@@ -47,6 +62,16 @@ function sync(){
   }
   if(!$('#words').hidden) renderWords();
 }
+$('#open-level').onclick=()=>{
+  $('nav button[data-page=settings]').click();
+  $('#levels button[aria-pressed=true]').focus({preventScroll:true});
+};
+$$('#levels button').forEach(el=>el.onclick=()=>{
+  if(!cfg||el.dataset.level===cfg.level)return;
+  invalidate();
+  cfg.level=el.dataset.level;
+  sync();save();
+});
 $$('.switch').forEach(el=>el.onclick=()=>{
   if(!cfg)return;
   const obj=el.dataset.exe?cfg.apps:cfg,k=el.dataset.exe||el.dataset.flag;
@@ -169,6 +194,7 @@ function invalidate(){
   clearTimeout(pauseTimer);seq++;pending=null;
 }
 function resetEditor(value,label){
+ demo=!!label;
  invalidate();edits.length=0;kept='';undoButton.disabled=true;editor.value=value;$('#result').textContent=label;
 }
 function check(mode){
@@ -187,7 +213,7 @@ function undo(){
    editor.value=previous.original+editor.value.slice(previous.text.length);
    sweep(oldValue,editor.value,true);
    kept=editor.value;
-   if(previous.learn && cfg.learn){send('learn',{word:previous.learn});toast('Слово добавлено в исключения')}
+   if(previous.learn.length && cfg.learn){send('learn',{words:previous.learn});toast(previous.learn.length===1?'Слово добавлено в исключения':'Слова добавлены в исключения')}
    $('#result').textContent='Отменено';
  }else{edits.length=0}
  undoButton.disabled=!edits.length;
@@ -202,6 +228,7 @@ $('#apply').onclick=()=>{
 };
 undoButton.onclick=undo;
 editor.oninput=e=>{
+ demo=false;
  invalidate();
  if(e.isComposing)return;
  if(edits.length&&!editor.value.startsWith(edits.at(-1).text)){edits.length=0;undoButton.disabled=true}
@@ -235,7 +262,7 @@ window.receive=msg=>{
    if(mode==='all')$('#result').textContent='Нет правок';
    return;
  }
- edits.push({original,text,learn});
+ edits.push({original,text,learn:demo?[]:learn});
  if(edits.length>16)edits.shift();
  editor.value=text;
  editor.setSelectionRange(text.length,text.length);

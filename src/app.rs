@@ -5,6 +5,21 @@ use std::{
     sync::{Arc, RwLock},
 };
 
+impl Settings {
+    pub fn remember_undo(&mut self, words: Vec<String>) -> bool {
+        if !self.learn {
+            return false;
+        }
+        let previous = self.words.len();
+        for word in words {
+            if !word.is_empty() && word.len() <= 96 && word.chars().all(char::is_alphabetic) {
+                self.words.entry(word.to_lowercase()).or_default();
+            }
+        }
+        self.words.len() != previous
+    }
+}
+
 #[derive(Clone)]
 pub struct App {
     pub engine: Arc<Engine>,

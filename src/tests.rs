@@ -7,6 +7,125 @@ fn full(text: &str) -> String {
         .text
 }
 #[test]
+fn restore_words_in_context() {
+    let pairs = [
+        (
+            "ривет саша я сгодня хочу написат письмо",
+            "Привет, Саша, я сегодня хочу написать письмо",
+        ),
+        ("ривет", "Привет"),
+        ("привт", "Привет"),
+        ("сгодня", "Сегодня"),
+        ("спсибо", "Спасибо"),
+        ("пжалуйста", "Пожалуйста"),
+        ("рабтает", "Работает"),
+        ("я хочу написат", "Я хочу написать"),
+        ("я сегодн работаю", "Я сегодня работаю"),
+        ("она пришл домой", "Она пришла домой"),
+        ("мы поехал домой", "Мы поехали домой"),
+        ("ты работаеш", "Ты работаешь"),
+        ("она вчера работал", "Она вчера работала"),
+        ("они пришел домой", "Они пришли домой"),
+        ("мы смотрит фильм", "Мы смотрим фильм"),
+        ("она написала письмо", "Она написала письмо"),
+        ("они уже закончил проект", "Они уже закончили проект"),
+        ("хочу сделат это", "Хочу сделать это"),
+        ("я хочу прочитат книгу", "Я хочу прочитать книгу"),
+        ("он уже написал", "Он уже написал"),
+        ("я была дома", "Я была дома"),
+        ("без ошибка", "Без ошибки"),
+        ("он подошёл к дом", "Он подошёл к дому"),
+        ("новый книга", "Новая книга"),
+        ("красивая письмо", "Красивое письмо"),
+        ("he write code", "He writes code"),
+        ("they writes code", "They write code"),
+        ("ello alex", "Hello, Alex"),
+        ("thank you for the messge", "Thank you for the message"),
+        ("я работю дома", "Я работаю дома"),
+        ("ривет как дела", "Привет, как дела?"),
+        ("ты пришла домой", "Ты пришла домой"),
+        ("я буду работать", "Я буду работать"),
+    ];
+    let mut failures = Vec::new();
+    for (input, expected) in pairs {
+        let actual = full(input);
+        if actual != expected {
+            failures.push((input, actual, expected));
+        }
+        let again = full(expected);
+        if again != expected {
+            failures.push((expected, again, expected));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn levels_are_distinct_and_optional() {
+    let check = |word: &str, level| {
+        ENGINE
+            .correct(
+                word,
+                &Settings {
+                    level,
+                    ..Default::default()
+                },
+                Mode::Full,
+                true,
+            )
+            .text
+    };
+    assert_eq!(Settings::default().level, Level::Smart);
+    assert_eq!(check("мы поехал домой", Level::Careful), "Мы поехал домой");
+    assert_eq!(check("мы поехал домой", Level::Smart), "Мы поехали домой");
+    assert_eq!(check("сгдня", Level::Smart), "Сгдня");
+    assert_eq!(check("сгдня", Level::Maximum), "Сегодня");
+    for level in [Level::Careful, Level::Smart, Level::Maximum] {
+        for word in [
+            "щас",
+            "крч",
+            "спс",
+            "норм",
+            "UserService",
+            "https://example.com",
+            "name@mail.com",
+            "let a = 1;",
+            "fn main() {}",
+        ] {
+            assert_eq!(check(word, level), word);
+        }
+    }
+    let mut cfg = Settings {
+        spelling: false,
+        ..Default::default()
+    };
+    assert_eq!(
+        ENGINE
+            .correct("мы поехал ривет", &cfg, Mode::Full, true)
+            .text,
+        "Мы поехал ривет"
+    );
+    cfg.spelling = true;
+    cfg.words.insert("ривет".to_string(), String::new());
+    assert_eq!(
+        ENGINE.correct("ривет", &cfg, Mode::Full, true).text,
+        "ривет"
+    );
+    assert_eq!(
+        ENGINE
+            .correct("я хочу написат", &cfg, Mode::Pause, true)
+            .text,
+        "Я хочу написат"
+    );
+    assert_eq!(
+        ENGINE
+            .correct("я хочу написат ", &cfg, Mode::ChatBoundary, true)
+            .text,
+        "Я хочу написать "
+    );
+}
+
+#[test]
 fn spelling() {
     for (input, output) in [
         (
@@ -229,10 +348,12 @@ fn persists_preferences_and_only_explicit_words() {
 fn conservative_suggestions_and_learning() {
     let cfg = Settings::default();
     let correction = ENGINE.correct("сегодян ", &cfg, Mode::Boundary, true);
-    assert_eq!(correction.learn.as_deref(), Some("сегодян"));
-    assert_eq!(
-        ENGINE.correct("думаю что", &cfg, Mode::Pause, true).learn,
-        None
+    assert_eq!(correction.learn, ["сегодян"]);
+    assert!(
+        ENGINE
+            .correct("думаю что", &cfg, Mode::Pause, true)
+            .learn
+            .is_empty()
     );
     assert_eq!(
         ENGINE
@@ -252,4 +373,23 @@ fn conservative_suggestions_and_learning() {
         full("Саша, зайди в UserController"),
         "Саша, зайди в UserController"
     );
+}
+#[test]
+fn remembers_only_reverted_words() {
+    let mut cfg = Settings::default();
+    let input = "ривет я хочу написат письмо";
+    let edit = ENGINE.correct(input, &cfg, Mode::Full, true);
+    assert_eq!(edit.learn, ["ривет", "написат"]);
+    assert!(cfg.remember_undo(edit.learn));
+    let saved: Settings = serde_json::from_slice(&serde_json::to_vec(&cfg).unwrap()).unwrap();
+    assert_eq!(ENGINE.correct(input, &saved, Mode::Full, true).text, input);
+    assert_eq!(saved.words.len(), 2);
+    cfg.learn = false;
+    assert!(
+        ENGINE
+            .correct("сгодня", &cfg, Mode::Full, true)
+            .learn
+            .is_empty()
+    );
+    assert!(!cfg.remember_undo(vec!["сгодня".into()]));
 }

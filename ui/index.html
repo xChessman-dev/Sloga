@@ -39,13 +39,13 @@
   </div>
   <div class="columns">
    <article class="glass panel rules">
-    <h2>Правила</h2>
+    <div class="test-heading"><h2>Правила</h2><button id="open-level" title="Изменить режим исправлений"><span>Умный</span><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button></div>
     <div id="options"></div>
    </article>
    <article class="glass panel test">
     <div class="test-heading"><h2>Проверка текста</h2><button class="icon-btn" id="shuffle" title="Другой пример" aria-label="Другой пример" data-i="RefreshCw"></button></div>
     <div class="paper">
-     <textarea id="editor" maxlength="1600" spellcheck="false" autocorrect="off" autocomplete="off" placeholder="Напишите фразу с опечатками…" aria-label="Проверка автокоррекции">превет саша я думаю что сегодян всё получится</textarea>
+     <textarea id="editor" maxlength="1600" spellcheck="false" autocorrect="off" autocomplete="off" placeholder="Напишите фразу с опечатками…" aria-label="Проверка автокоррекции">ривет саша я сгодня хочу написат письмо</textarea>
      <div class="caption"><span role="status" id="result">Пример</span><button id="clear" class="link">Очистить</button></div>
     </div>
     <div class="actions">
@@ -79,6 +79,16 @@
   </article>
  </section>
  <section class="view" id="settings" hidden>
+  <article class="glass panel levels">
+   <h2 id="level-title">Режим исправлений</h2>
+   <div id="levels" role="group" aria-labelledby="level-title" aria-describedby="level-help">
+    <span aria-hidden="true"></span>
+    <button data-level="careful" aria-pressed="false">Осторожный</button>
+    <button data-level="smart" aria-pressed="true">Умный</button>
+    <button data-level="maximum" aria-pressed="false">Максимальный</button>
+   </div>
+   <p id="level-help" role="status"></p>
+  </article>
   <article class="glass panel">
    <h2>Ввод и поведение</h2>
    <div class="timing"><label for="telegram_delay">Пауза в Telegram Desktop</label><output id="telegram_delay-value" for="telegram_delay"></output></div>
@@ -88,10 +98,12 @@
    <div id="settings-list"></div>
    <div class="note"><b>Shift + Shift</b> отменяет последнюю правку. Нажмите Shift дважды подряд, не удерживая другие клавиши.</div>
   </article>
-  <article class="glass panel about"><div class="list-title"><h2>Sloga <small>0.2.1</small></h2><button id="exit" class="quiet" data-i="Power">Выйти из Sloga</button></div>
-   <p>Словари и правила работают без интернета. В настройках сохраняются только ваши предпочтения и личный словарь.</p>
+  <article class="glass panel about"><div class="list-title"><h2>Sloga <small>0.3.0</small></h2><button id="exit" class="quiet" data-i="Power">Выйти из Sloga</button></div>
+   <p>Словари и нейросети работают на компьютере без интернета. Sloga сохраняет настройки и личный словарь. Тексты сообщений на диск не записываются.</p>
    <details><summary>Словари и лицензии</summary>
    <p>Отфильтрованные списки RU и EN из wordfreq 3.1.1, Robyn Speer, https://github.com/rspeer/wordfreq/. Производные данные распространяются на условиях CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/. Источники включают Wikipedia, Google Books Ngrams, Leeds Internet Corpus, ParaCrawl, OPUS OpenSubtitles 2018 (OpenSubtitles.org) и свободно доступные данные SUBTLEX, Marc Brysbaert и соавторы.</p>
+   <p>Таблица словоформ создана по словарю OpenCorpora (https://opencorpora.org, pymorphy3-dicts-ru 2.4.417150.4580142) и разметке UD English EWT. Данные и производные модели распространяются на условиях CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/.</p>
+   <p>Контекстные модели обучены на разметке Universal Dependencies r2.16. UD Russian GSD — Google, R. McDonald, V. Nikolaev, O. Lyashevskaya, https://github.com/UniversalDependencies/UD_Russian-GSD. UD English EWT — © 2013–2021 The Board of Trustees of the Leland Stanford Junior University, https://github.com/UniversalDependencies/UD_English-EWT.</p>
    <pre><!--LICENSE--></pre></details>
   </article>
  </section>

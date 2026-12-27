@@ -45,14 +45,14 @@ enum Request {
         start: bool,
     },
     Learn {
-        word: String,
+        words: Vec<String>,
     },
 }
 enum Event {
     Request(Request),
     Show,
     Pause,
-    Learn(String),
+    Learn(Vec<String>),
     Unavailable,
 }
 
@@ -236,11 +236,8 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
                 cfg.enabled = !cfg.enabled;
                 changed = true;
             }
-            Event::Learn(word) | Event::Request(Request::Learn { word }) => {
-                if cfg.learn && !word.is_empty() {
-                    cfg.words.insert(word.to_lowercase(), String::new());
-                    changed = true;
-                }
+            Event::Learn(words) | Event::Request(Request::Learn { words }) => {
+                changed = cfg.remember_undo(words);
             }
             Event::Request(Request::Correct {
                 id,

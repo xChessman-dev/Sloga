@@ -1,11 +1,26 @@
+mod agreement;
+mod model;
+mod recovery;
+use agreement::Expectation;
+use model::Context;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    Careful,
+    #[default]
+    Smart,
+    Maximum,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
     pub enabled: bool,
     pub spelling: bool,
+    pub level: Level,
     pub punctuation: bool,
     pub capitals: bool,
     pub layout: bool,
@@ -23,6 +38,7 @@ impl Default for Settings {
         Self {
             enabled: true,
             spelling: true,
+            level: Level::Smart,
             punctuation: true,
             capitals: true,
             layout: true,
@@ -54,7 +70,7 @@ impl Default for Settings {
 pub struct Correction {
     pub text: String,
     pub language: Option<u16>,
-    pub learn: Option<String>,
+    pub learn: Vec<String>,
 }
 
 #[derive(Copy, Clone, PartialEq)]
@@ -76,6 +92,8 @@ const RU_LETTERS: &str = "абвгдеёжзийклмнопрстуфхцчшщ
 const EN_LETTERS: &str = "abcdefghijklmnopqrstuvwxyz";
 
 pub struct Engine {
+    words: Vec<&'static str>,
+    search: recovery::Search,
     rank: HashMap<&'static str, usize>,
     names: HashMap<String, &'static str>,
 }
@@ -609,18 +627,26 @@ fn question(line: &str) -> bool {
 
 impl Engine {
     pub fn new() -> Self {
-        let rank = [
+        let lists = [
             include_str!("../assets/ru.txt"),
             include_str!("../assets/en.txt"),
-        ]
-        .into_iter()
-        .flat_map(|list| list.lines().enumerate().map(|(i, w)| (w, i + 1)))
-        .collect();
+        ];
+        let words: Vec<_> = lists.iter().flat_map(|list| list.lines()).collect();
+        let search = recovery::Search::new(&words);
+        let rank = lists
+            .into_iter()
+            .flat_map(|list| list.lines().enumerate().map(|(i, w)| (w, i + 1)))
+            .collect();
         let names = include_str!("../assets/names.txt")
             .split_whitespace()
             .map(|name| (name.to_lowercase(), name))
             .collect();
-        Self { rank, names }
+        Self {
+            rank,
+            names,
+            words,
+            search,
+        }
     }
 
     fn layout(&self, word: &str) -> Option<(String, u16)> {
@@ -648,80 +674,12 @@ impl Engine {
         }
     }
 
-    // Only try one edit, and prefer transpositions over unrelated substitutions.
-    fn typo(&self, word: &str) -> Option<String> {
-        let mut chars: Vec<_> = word.chars().collect();
-        let n = chars.len();
-        if !(4..=20).contains(&n) {
-            return None;
-        }
-        let alphabet = if word.is_ascii() {
-            EN_LETTERS
-        } else {
-            RU_LETTERS
-        };
-        let mut best = (usize::MAX, String::new());
-        let mut second = usize::MAX;
-        let mut test = |chars: &[char], cost: usize| {
-            let candidate: String = chars.iter().collect();
-            if let Some(&rank) = self.rank.get(candidate.as_str()) {
-                let score = (rank + 150) * cost;
-                if score < best.0 {
-                    if best.1 != candidate {
-                        second = best.0;
-                    }
-                    best = (score, candidate);
-                } else if candidate != best.1 {
-                    second = second.min(score);
-                }
-            }
-        };
-        for i in 0..n {
-            if i + 1 < n {
-                chars.swap(i, i + 1);
-                test(&chars, 1);
-                chars.swap(i, i + 1);
-            }
-            let orig = chars.remove(i);
-            let double = chars.get(i) == Some(&orig) || i > 0 && chars[i - 1] == orig;
-            if n > 4 || double {
-                test(&chars, if double { 1 } else { 5 });
-            }
-            chars.insert(i, orig);
-        }
-        if n >= 5 {
-            for i in 0..=n {
-                for letter in alphabet.chars() {
-                    chars.insert(i, letter);
-                    test(&chars, 4);
-                    chars.remove(i);
-                    if i < n {
-                        let orig = std::mem::replace(&mut chars[i], letter);
-                        test(&chars, 8);
-                        chars[i] = orig;
-                    }
-                }
-            }
-        }
-        // Rare inflected forms are safe candidates for a missing letter or a
-        // transposition when no other one-edit word exists in the dictionary.
-        let unique_long = n >= 8 && second == usize::MAX && !best.1.is_empty() && {
-            let size = best.1.chars().count();
-            size == n + 1 || (size == n && best.0 <= self.rank[best.1.as_str()] + 150)
-        };
-        let threshold = match n {
-            4 => 1500,
-            5 => 8000,
-            _ => 44000,
-        };
-        (unique_long || (best.0 < threshold && second > best.0.saturating_mul(2))).then_some(best.1)
-    }
-
     fn word(
         &self,
         raw: &str,
         start: bool,
         cfg: &Settings,
+        context: Context,
     ) -> (String, Option<u16>, Option<String>) {
         let key = raw.to_lowercase();
         if let Some(custom) = cfg.words.get(&key) {
@@ -744,6 +702,28 @@ impl Engine {
             || matches!(
                 key.as_str(),
                 "крч"
+                    | "норм"
+                    | "пж"
+                    | "ок"
+                    | "спсб"
+                    | "хех"
+                    | "ахах"
+                    | "чел"
+                    | "тг"
+                    | "лол"
+                    | "имхо"
+                    | "мб"
+                    | "кст"
+                    | "сори"
+                    | "блин"
+                    | "плиз"
+                    | "чё"
+                    | "збс"
+                    | "bruh"
+                    | "pls"
+                    | "thx"
+                    | "idk"
+                    | "btw"
                     | "хз"
                     | "спс"
                     | "щас"
@@ -764,9 +744,23 @@ impl Engine {
         let mut lang = None;
         let known = self.rank.contains_key(key.as_str()) || self.names.contains_key(&key);
         if cfg.spelling
+            && key == "ello"
+            && start
+            && (is_address(context.next) || context.next == "world")
+        {
+            value = "hello".into();
+        } else if cfg.spelling
             && let Some(v) = explicit(&key)
         {
             value = v.into();
+        } else if known
+            && cfg.spelling
+            && cfg.level != Level::Careful
+            && !self.names.contains_key(&key)
+            && !raw.chars().all(char::is_uppercase)
+            && let Some(form) = Expectation::from(self, context).inflect(self, &key)
+        {
+            value = form.to_string();
         } else if !known {
             if cfg.layout
                 && let Some((mapped, l)) = self.layout(&key)
@@ -775,9 +769,9 @@ impl Engine {
                 lang = Some(l)
             } else if cfg.spelling
                 && !raw.chars().all(char::is_uppercase)
-                && let Some(v) = self.typo(&key)
+                && let Some(v) = self.restore(&key, context, cfg.level)
             {
-                value = v
+                value = v.to_owned()
             }
         }
         let learn = (value != key).then_some(key);
@@ -807,11 +801,11 @@ impl Engine {
                 out.text.push_str(line);
                 continue;
             }
-            let mut chunks: Vec<_> = line.split_inclusive(char::is_whitespace).collect();
+            let chunks: Vec<_> = line.split_inclusive(char::is_whitespace).collect();
             let last = chunks.iter().rposition(|w| !w.trim().is_empty());
             let mut items: Vec<(String, String, bool)> = Vec::new();
             let mut sentence = sentence_start || i > 0;
-            for (j, chunk) in chunks.drain(..).enumerate() {
+            for (j, &chunk) in chunks.iter().enumerate() {
                 let front = chunk.trim_start_matches(['«', '"', '“', '(', '—', '‘']);
                 let core = front
                     .trim_end_matches(|c: char| c.is_whitespace() || ".,!?…;:»”\")".contains(c));
@@ -840,7 +834,28 @@ impl Engine {
                 {
                     (restore_case(core, "дела"), None, Some(typo))
                 } else if check_word {
-                    self.word(core, sentence, cfg)
+                    let mut history = items
+                        .iter()
+                        .rev()
+                        .take_while(|(part, _, end)| !*end && !part.contains([',', ';', ':']))
+                        .filter(|item| !item.1.is_empty())
+                        .map(|item| item.1.as_str());
+                    let next = if suffix.contains([',', ';', ':', '.', '!', '?']) {
+                        String::new()
+                    } else {
+                        chunks[j + 1..]
+                            .iter()
+                            .find(|c| !c.trim().is_empty())
+                            .unwrap_or(&"")
+                            .trim_matches(|c: char| !c.is_alphabetic())
+                            .to_lowercase()
+                    };
+                    let ctx = Context {
+                        prev: history.next().unwrap_or(""),
+                        older: history.next().unwrap_or(""),
+                        next: &next,
+                    };
+                    self.word(core, sentence, cfg, ctx)
                 } else {
                     (core.to_string(), None, None)
                 };
@@ -862,12 +877,10 @@ impl Engine {
                 } else {
                     word
                 };
-                if let Some(k) = learn.filter(|_| !unfinished) {
-                    out.learn = if out.learn.is_none() {
-                        Some(k)
-                    } else {
-                        Some(String::new())
-                    };
+                if let Some(k) = learn.filter(|_| !unfinished && cfg.learn)
+                    && !out.learn.contains(&k)
+                {
+                    out.learn.push(k);
                 }
                 if Some(j) == last {
                     out.language = lang;
@@ -942,6 +955,45 @@ impl Engine {
                     && out.text.ends_with([' ', '\u{a0}'])
                     && out.text.trim_end().ends_with(char::is_alphabetic)
                     && (comma(previous, lower, next, index, first)
+                        || cfg.level != Level::Careful
+                            && index >= 2
+                            && !next.is_empty()
+                            && matches!(
+                                lower.as_str(),
+                                "что"
+                                    | "как"
+                                    | "когда"
+                                    | "где"
+                                    | "почему"
+                                    | "который"
+                                    | "которая"
+                                    | "чтобы"
+                                    | "если"
+                                    | "хотя"
+                                    | "but"
+                                    | "however"
+                                    | "although"
+                            )
+                            && !matches!(
+                                previous,
+                                "потому"
+                                    | "так"
+                                    | "только"
+                                    | "том"
+                                    | "и"
+                                    | "даже"
+                                    | "а"
+                                    | "но"
+                                    | "то"
+                                    | "для"
+                                    | "того"
+                            )
+                            && self.comma_score(previous, lower, next)
+                                > if cfg.level == Level::Maximum {
+                                    0.82
+                                } else {
+                                    0.94
+                                }
                         || index == 2
                             && first == "может"
                             && previous == "быть"
@@ -960,7 +1012,6 @@ impl Engine {
                 out.text.insert(out.text.trim_end().len(), '?');
             }
         }
-        out.learn = out.learn.filter(|k| !k.is_empty());
         out
     }
 }

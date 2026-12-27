@@ -92,6 +92,15 @@ p{margin-top:11px;color:var(--secondary);font-size:15px;line-height:1.5}
 .setting:hover .switch:before,.switch:hover:before{filter:brightness(.94)}
 .test-heading,.list-title,.timing,.caption{display:flex;align-items:center;justify-content:space-between}
 .test-heading{height:27px}
+#open-level{border:1px solid #fffd;border-radius:20px;height:32px;padding:0 7px 0 12px;gap:3px;background:#ffffffa8;color:var(--accent);font-size:13px;font-weight:600;box-shadow:0 2px 6px #243d9520}
+#open-level:hover{background:#fffe}
+#open-level .ico{width:15px;height:15px;stroke-width:2}
+#levels{--index:1;position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-radius:17px;background:#4363b316;box-shadow:inset 0 1px 3px #3445a320;padding:4px;margin-top:16px}
+#levels span{position:absolute;inset:4px auto 4px 4px;width:calc((100% - 8px)/3);border:1px solid white;border-radius:14px;background:linear-gradient(125deg,#fffffff5,#ffffffa3);box-shadow:0 3px 9px #29498c20,inset 0 2px 4px #fff;transform:translateX(calc(var(--index) * 100%));transition:transform .32s cubic-bezier(.15,.83,.26,1.08)}
+#levels button{position:relative;min-height:44px;border-radius:13px;font-size:clamp(13px,1.45vw,15px);font-weight:550}
+#levels button[aria-pressed=true]{color:var(--accent);font-weight:650}
+#levels button:hover{color:var(--accent)}
+#level-help{font-size:14px;color:#344464}
 .icon-btn{height:42px;width:42px;color:var(--secondary);border-radius:13px}
 #shuffle{margin-right:-9px}
 #shuffle .ico{width:18px}

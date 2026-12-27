@@ -505,7 +505,7 @@ fn switch(hwnd: HWND, lang: u16) {
 struct Undo {
     before: String,
     after: String,
-    learn: Option<String>,
+    learn: Vec<String>,
     element: IUIAutomationElement,
     layout: Option<u16>,
 }
@@ -601,8 +601,8 @@ impl Session {
             return None;
         }
         let name = process_name(hwnd)?;
-        self.apply_in(app, uia, job, &name, |word| {
-            let _ = proxy.send_event(Event::Learn(word));
+        self.apply_in(app, uia, job, &name, |words| {
+            let _ = proxy.send_event(Event::Learn(words));
         })
     }
     fn apply_in(
@@ -611,7 +611,7 @@ impl Session {
         uia: &IUIAutomation,
         job: Job,
         name: &str,
-        learn: impl FnOnce(String),
+        learn: impl FnOnce(Vec<String>),
     ) -> Option<()> {
         let hwnd = HWND(self.hwnd as _);
         let cfg = app.config();
@@ -652,10 +652,8 @@ impl Session {
             if let Some(lang) = undo.layout {
                 switch(hwnd, lang);
             }
-            if let Some(word) = &undo.learn
-                && cfg.learn
-            {
-                learn(word.to_owned());
+            if cfg.learn && !undo.learn.is_empty() {
+                learn(undo.learn.clone());
             }
             self.count = restored.chars().count();
             self.preserved = restored;
