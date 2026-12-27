@@ -175,13 +175,27 @@ fn process_name(hwnd: HWND) -> Option<String> {
         );
         let _ = CloseHandle(process);
         result.ok()?;
-        Some(
-            String::from_utf16_lossy(&path[..size as usize])
-                .rsplit('\\')
-                .next()?
-                .to_ascii_lowercase(),
-        )
+        Some(profile_for_image(&String::from_utf16_lossy(
+            &path[..size as usize],
+        )))
     }
+}
+
+// Some Windows releases host the Codex UI in OpenAI.Codex_*\app\ChatGPT.exe.
+// The executable in resources is a separate worker. Never opt unrelated
+// ChatGPT installations into the Codex profile just because of the file name.
+fn profile_for_image(path: &str) -> String {
+    let path = path.to_ascii_lowercase();
+    let mut parts = path.rsplit(['\\', '/']);
+    let file = parts.next().unwrap_or_default();
+    if file == "chatgpt.exe"
+        && parts.next() == Some("app")
+        && parts.next().is_some_and(|p| p.starts_with("openai.codex_"))
+        && parts.next() == Some("windowsapps")
+    {
+        return CODEX.to_owned();
+    }
+    file.to_owned()
 }
 
 struct Field {

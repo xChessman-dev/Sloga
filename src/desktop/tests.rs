@@ -21,6 +21,28 @@ impl Drop for TestCom {
 }
 
 #[test]
+fn codex_host_uses_the_same_profile_without_enabling_other_clients() {
+    assert_eq!(
+        profile_for_image(
+            r"C:\Program Files\WindowsApps\OpenAI.Codex_1.2.3.4_x64__example\app\ChatGPT.exe"
+        ),
+        CODEX
+    );
+    assert_eq!(
+        profile_for_image(r"D:\WindowsApps\OPENAI.CODEX_1.2_arm64__example\App\CHATGPT.EXE"),
+        CODEX
+    );
+    assert_eq!(profile_for_image(r"C:\Apps\Codex.exe"), CODEX);
+    assert_eq!(
+        profile_for_image(
+            r"C:\Program Files\WindowsApps\OpenAI.ChatGPT_1.2.3.4_x64__example\app\ChatGPT.exe"
+        ),
+        "chatgpt.exe"
+    );
+    assert_eq!(profile_for_image(r"C:\temp\ChatGPT.exe"), "chatgpt.exe");
+}
+
+#[test]
 fn codex_message_field_only() {
     assert!(composer(UIA_EditControlTypeId, "", "", "textbox"));
     assert!(composer(

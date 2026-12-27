@@ -171,6 +171,8 @@ fn full(text: &str) -> String {
 }
 #[test]
 fn conversation_rules_are_scoped() {
+    assert_eq!(full("перевет как дела?"), "Привет, как дела?");
+    assert_eq!(full("перевет ка кдела?"), "Привет, как дела?");
     for (input, expected) in [
         (
             "с другой стороны дома есть вход",
