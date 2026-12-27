@@ -356,6 +356,7 @@ for(const el of [$('#bar'),$('.brand')]){
 }
 $('#exit').onclick=()=>send('quit');
 $('#author').onclick=e=>{e.preventDefault();send('author')};
+document.body.classList.toggle('sleep',!document.hasFocus());
 window.addEventListener('blur',()=>document.body.classList.add('sleep'));
 window.addEventListener('focus',()=>document.body.classList.remove('sleep'));
 document.addEventListener('keydown',e=>{if(e.ctrlKey&&['r','+','-','=','0'].includes(e.key)||e.key==='F5')e.preventDefault()});
@@ -645,7 +646,7 @@ window.receive=msg=>{
  if(msg.notice){toast(msg.notice);if(msg.restored){invalidate();edits.length=0;kept='';undoButton.disabled=true;}return;}
  if(msg.stats){cfg.memory=msg.stats;if(!$('#stats').hidden)stats();return;}
  if(msg.check){
-   const time=new Date().toLocaleTimeString('ru-RU');
+   const time=new Date(msg.at??Date.now()).toLocaleTimeString('ru-RU');
    const name=msg.program||'codex.exe',info=time+' — '+(msg.pasted?'Вставка':'Ввод')+'. '+checkMessages[msg.check];
    checks.set(name,info);
    const item=$$('[data-exe]').find(el=>el.dataset.exe===name);

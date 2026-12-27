@@ -32,7 +32,10 @@ use windows::{
     Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::*},
     core::{PCWSTR, w},
 };
-use wry::{NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
+use wry::{
+    MemoryUsageLevel, NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtWindows,
+    WebViewExtWindows,
+};
 
 #[derive(Deserialize)]
 #[serde(tag = "cmd", rename_all = "camelCase")]
@@ -126,6 +129,32 @@ fn page_html(theme: Theme) -> serde_json::Result<String> {
     Ok(html)
 }
 
+fn settings_view(
+    window: &tao::window::Window,
+    context: &mut WebContext,
+    theme: Theme,
+    proxy: tao::event_loop::EventLoopProxy<Event>,
+) -> Result<wry::WebView, Box<dyn std::error::Error>> {
+    let html = page_html(theme)?;
+    let web = WebViewBuilder::new_with_web_context(context)
+        .with_background_color(match theme {
+            Theme::Light => (224, 235, 255, 255),
+            Theme::Dark => (10, 15, 33, 255),
+        })
+        .with_html(html)
+        .with_devtools(false)
+        .with_default_context_menus(false)
+        .with_navigation_handler(|s| s == "about:blank" || s.starts_with("data:text/html"))
+        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+        .with_ipc_handler(move |req| {
+            if let Ok(msg) = serde_json::from_str::<Request>(req.body()) {
+                let _ = proxy.send_event(Event::Request(msg));
+            }
+        })
+        .build(window)?;
+    Ok(web)
+}
+
 fn launch() -> Result<(), Box<dyn std::error::Error>> {
     let background = std::env::args().any(|a| a == "--tray");
     let preview = std::env::args().any(|a| a == "--preview");
@@ -206,26 +235,23 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
             let _ = proxy.send_event(Event::Show);
         }
     }));
-    let proxy = event_loop.create_proxy();
+    // Autostart only needs the engine and tray. No browser processes are
+    // created until the first time the settings window is actually opened.
     let mut context = WebContext::new(Some(dir.join("WebView")));
-    let theme = app.config().theme;
-    let html = page_html(theme)?;
-    let web = WebViewBuilder::new_with_web_context(&mut context)
-        .with_background_color(match theme {
-            Theme::Light => (224, 235, 255, 255),
-            Theme::Dark => (10, 15, 33, 255),
-        })
-        .with_html(html)
-        .with_devtools(false)
-        .with_default_context_menus(false)
-        .with_navigation_handler(|s| s == "about:blank" || s.starts_with("data:text/html"))
-        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
-        .with_ipc_handler(move |req| {
-            if let Ok(msg) = serde_json::from_str::<Request>(req.body()) {
-                let _ = proxy.send_event(Event::Request(msg));
-            }
-        })
-        .build(&window)?;
+    let mut web = if background {
+        None
+    } else {
+        Some(settings_view(
+            &window,
+            &mut context,
+            app.config().theme,
+            event_loop.create_proxy(),
+        )?)
+    };
+    let mut checks = std::collections::VecDeque::<(String, serde_json::Value)>::new();
+    if !app.enabled() {
+        toggle.set_text("Включить");
+    }
     if !preview {
         desktop::start(app.clone(), event_loop.create_proxy());
     }
@@ -241,12 +267,31 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
             flush_at=if app.flush().is_ok(){None}else{Some(Instant::now()+Duration::from_secs(30))};
         }
         *flow = flush_at.map_or(ControlFlow::Wait,ControlFlow::WaitUntil);
-        let _keep_alive = (&context, &tray);
-        let send = |value: serde_json::Value| {
-            let _ = web.evaluate_script(&format!("window.receive?.({value})"));
-        };
         let owner=HWND(window.hwnd() as _);
         if palette::handle(&event,&mut palette,&app,&event_loop_proxy,target){return;}
+        let showing=matches!(&event,TaoEvent::UserEvent(Event::Show));
+        let focused=matches!(&event,TaoEvent::WindowEvent{event:WindowEvent::Focused(true),..});
+        if web.is_none() && (showing || focused || window.is_visible()) {
+            match settings_view(&window,&mut context,app.config().theme,event_loop_proxy.clone()){
+                Ok(view)=>web=Some(view),
+                Err(err)=>{
+                    window.set_visible(false);
+                    let message:Vec<_>=format!("Не удалось открыть настройки Sloga.\n{err}\0").encode_utf16().collect();
+                    unsafe {MessageBoxW(None,PCWSTR(message.as_ptr()),w!("Sloga"),MB_OK|MB_ICONERROR);}
+                    return;
+                }
+            }
+        }
+        let send = |value: serde_json::Value| {
+            if let Some(view)=&web{let _=view.evaluate_script(&format!("window.receive?.({value})"));}
+        };
+        if let Some(view)=&web{
+            if showing||focused{
+                let _=view.set_memory_usage_level(MemoryUsageLevel::Normal);
+            }else if matches!(&event,TaoEvent::WindowEvent{event:WindowEvent::Focused(false),..}){
+                let _=view.set_memory_usage_level(MemoryUsageLevel::Low);
+            }
+        }
         let action = match event {
             TaoEvent::WindowEvent {
                 event: WindowEvent::CloseRequested,
@@ -265,8 +310,13 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             Event::Check(name,status, pasted) => {
-                if ready {
-                    send(serde_json::json!({"program":name,"check":status,"pasted":pasted}));
+                let at=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+                let update=serde_json::json!({"program":name,"check":status,"pasted":pasted,"at":at});
+                if ready {send(update);} else {
+                    // Preserve only the last status per program, never its text.
+                    checks.retain(|(app,_)|app!=&name);
+                    if checks.len()>=64{checks.pop_front();}
+                    checks.push_back((name,update));
                 }
                 return;
             }
@@ -315,9 +365,7 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
                     )
                 };
                 if result.0 as isize <= 32 {
-                    let _ = web.evaluate_script(
-                        "toast('Не удалось открыть Telegram. Профиль @xchessman')",
-                    );
+                    send(serde_json::json!({"notice":"Не удалось открыть Telegram. Профиль @xchessman"}));
                 }
                 return;
             }
@@ -334,6 +382,10 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             Event::Request(Request::Hide) if !preview => {
+                if let Some(view)=&web{
+                    let _=view.set_memory_usage_level(MemoryUsageLevel::Low);
+                    let _=view.evaluate_script("document.body.classList.add('sleep')");
+                }
                 window.set_visible(false);
                 return;
             }
@@ -412,6 +464,7 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
         }));
         if ready {
             send(serde_json::json!({"cfg":app.config(),"startup":!preview && windows_settings::startup(),"available":available,"failed":failed}));
+            for (_,update) in checks.drain(..){send(update);}
         }
     });
 }
