@@ -2,13 +2,19 @@
 mod app;
 mod desktop;
 mod engine;
+mod palette;
 #[cfg(test)]
 mod tests;
+mod windows_settings;
 
 use app::App;
 use engine::{Mode, Settings, Theme};
 use serde::Deserialize;
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+use tao::platform::windows::WindowExtWindows;
 use tao::{
     dpi::{LogicalSize, PhysicalPosition},
     event::{Event as TaoEvent, WindowEvent},
@@ -20,6 +26,7 @@ use tray_icon::{
     MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent,
     menu::{Menu, MenuEvent, MenuItem},
 };
+use windows::Win32::Foundation::HWND;
 use windows::{
     Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::*},
     core::{PCWSTR, w},
@@ -30,6 +37,13 @@ use wry::{NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtWindow
 #[serde(tag = "cmd", rename_all = "camelCase")]
 enum Request {
     Ready,
+    Startup {
+        on: bool,
+    },
+    Export,
+    Import,
+    ResetMemory,
+    ResetStats,
     Author,
     Drag,
     Hide,
@@ -37,7 +51,7 @@ enum Request {
     Maximize,
     Quit,
     Save {
-        cfg: Settings,
+        cfg: Box<Settings>,
     },
     Correct {
         id: u32,
@@ -54,7 +68,10 @@ enum Event {
     Show,
     Pause,
     Learn(Vec<String>),
-    CodexCheck(desktop::Check, bool),
+    Check(String, desktop::Check, bool),
+    Activity(engine::Activity),
+    Palette(palette::Input),
+    PaletteAction(palette::Action),
     Unavailable,
 }
 
@@ -100,6 +117,7 @@ fn page_html(theme: Theme) -> serde_json::Result<String> {
 }
 
 fn launch() -> Result<(), Box<dyn std::error::Error>> {
+    let background = std::env::args().any(|a| a == "--tray");
     let preview = std::env::args().any(|a| a == "--preview");
     if !preview
         && let Ok(hwnd) = unsafe { FindWindowW(None, w!("Sloga — Автокоррекция")) }
@@ -201,14 +219,22 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
     if !preview {
         desktop::start(app.clone(), event_loop.create_proxy());
     }
+    let mut palette = None;
+    let mut flush_at = None;
     let mut available = true;
     let mut ready = false;
-    event_loop.run(move |event, _, flow| {
-        *flow = ControlFlow::Wait;
+    let event_loop_proxy = event_loop.create_proxy();
+    event_loop.run(move |event, target, flow| {
+        if flush_at.is_some_and(|t|Instant::now()>=t) {
+            flush_at=if app.flush().is_ok(){None}else{Some(Instant::now()+Duration::from_secs(30))};
+        }
+        *flow = flush_at.map_or(ControlFlow::Wait,ControlFlow::WaitUntil);
         let _keep_alive = (&context, &tray);
         let send = |value: serde_json::Value| {
             let _ = web.evaluate_script(&format!("window.receive?.({value})"));
         };
+        let owner=HWND(window.hwnd() as _);
+        if palette::handle(&event,&mut palette,&app,&event_loop_proxy,target){return;}
         let action = match event {
             TaoEvent::WindowEvent {
                 event: WindowEvent::CloseRequested,
@@ -222,8 +248,7 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
         match action {
             Event::Request(Request::Ready) => {
                 ready = true;
-                window.set_visible(true);
-                window.set_focus();
+                if !background {window.set_visible(true);window.set_focus();}
             }
             Event::Show => {
                 window.set_visible(true);
@@ -231,9 +256,33 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
                 window.set_focus();
             }
             Event::Unavailable => available = false,
-            Event::CodexCheck(status, pasted) => {
+            Event::Palette(_)|Event::PaletteAction(_)=>return,
+            Event::Activity(a)=>{
+                app.record(a);
+                if flush_at.is_none(){flush_at=Some(Instant::now()+Duration::from_secs(15));}
+                *flow=ControlFlow::WaitUntil(flush_at.unwrap());
+                if ready && window.is_visible(){send(serde_json::json!({"stats":app.config().memory}));}
+                return;
+            }
+            Event::Request(Request::Startup{on})=>{
+                let result=if preview{Err(std::io::Error::other("Недоступно в режиме просмотра"))}else{windows_settings::set_startup(on)};
+                let message=match result{Ok(()) if on=>"Sloga будет запускаться в трее".into(),Ok(())=>"Автозагрузка выключена".into(),Err(e)=>format!("Не удалось изменить автозагрузку. {e}")};
+                send(serde_json::json!({"notice":message,"startup":windows_settings::startup()}));return;
+            }
+            Event::Request(cmd @ (Request::Export|Request::Import))=>{
+                if preview{return;}
+                let save=matches!(cmd,Request::Export);
+                match windows_settings::transfer(&app,owner,save){
+                    Ok(Some(message))=>{send(serde_json::json!({"notice":message,"restored":!save}));if !save{desktop::reset();}},
+                    Ok(None)=>return,
+                    Err(e)=>{send(serde_json::json!({"notice":format!("Не удалось перенести профиль. {e}")}));return;}
+                }
+            }
+            Event::Request(Request::ResetMemory)=>{cfg.memory.terms.clear();cfg.memory.pairs.clear();cfg.memory.typos.clear();changed=true;}
+            Event::Request(Request::ResetStats)=>{cfg.memory.typed=0;cfg.memory.changes=0;cfg.memory.saved=0;cfg.memory.undone=0;cfg.memory.daily.clear();changed=true;}
+            Event::Check(name,status, pasted) => {
                 if ready {
-                    send(serde_json::json!({"check":status,"pasted":pasted}));
+                    send(serde_json::json!({"program":name,"check":status,"pasted":pasted}));
                 }
                 return;
             }
@@ -273,11 +322,15 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             Event::Request(Request::Quit | Request::Hide) => {
+                if flush_at.is_some(){let _=app.flush();}
                 *flow = ControlFlow::Exit;
                 return;
             }
             Event::Request(Request::Save { cfg: next }) => {
-                cfg = next;
+                let memory=cfg.memory;
+                cfg = *next;
+                cfg.memory=memory;
+                desktop::reset();
                 changed = true;
             }
             Event::Pause => {
@@ -302,7 +355,8 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
                     _ => Mode::Full,
                 };
                 let corrected = app.engine.correct(&input, &cfg, which, start);
-                send(serde_json::json!({"id":id,"result":corrected}));
+                let hint=if which==Mode::Pause {app.engine.suggest(&corrected.text,&cfg)} else {None};
+                send(serde_json::json!({"id":id,"result":corrected,"hint":hint}));
                 return;
             }
         }
@@ -321,7 +375,7 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
             "Sloga — Пауза"
         }));
         if ready {
-            send(serde_json::json!({"cfg":app.config(),"available":available,"failed":failed}));
+            send(serde_json::json!({"cfg":app.config(),"startup":!preview && windows_settings::startup(),"available":available,"failed":failed}));
         }
     });
 }

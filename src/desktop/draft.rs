@@ -108,7 +108,7 @@ fn selected(p: &IUIAutomationTextPattern, offset: usize, old: &str) -> bool {
             && read(&prefix).is_some_and(|s| s.len() == offset)
     }
 }
-fn wait_for(mut condition: impl FnMut() -> bool) -> bool {
+pub(super) fn wait_for(mut condition: impl FnMut() -> bool) -> bool {
     for wait in [0, 6, 12, 24, 40, 70, 100] {
         if wait != 0 {
             std::thread::sleep(Duration::from_millis(wait));
@@ -126,6 +126,7 @@ pub(super) fn replace_lines(
     stamp: u64,
     original: &Field,
     new: &str,
+    app: &str,
 ) -> Option<Field> {
     if !safe(new) || !safe(&original.text) || new.trim().is_empty() {
         return None;
@@ -151,7 +152,7 @@ pub(super) fn replace_lines(
             .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
             .ok()?;
         let doc = pattern.DocumentRange().ok()?;
-        let live = active_caret(&original.element, &pattern, CODEX)?;
+        let live = active_caret(&original.element, &pattern, app)?;
         let to_cursor = doc.Clone().ok()?;
         to_cursor
             .MoveEndpointByRange(
@@ -237,7 +238,7 @@ pub(super) fn replace_lines(
             if !focus() {
                 return false;
             }
-            result = field(uia, MAX_DRAFT, CODEX).filter(|f| equivalent(&f.text, new));
+            result = field(uia, MAX_DRAFT, app).filter(|f| equivalent(&f.text, new));
             result.is_some()
         });
         result

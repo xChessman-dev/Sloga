@@ -1,0 +1,30 @@
+<!doctype html><html lang="ru" data-theme="{{THEME}}"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Sloga</title><style>
+*{box-sizing:border-box}body{--paper:#ffffff94;--edge:#ffffffe3;--muted:#516281;--active:#195bd8;font:15px "Segoe UI",sans-serif;background:radial-gradient(ellipse at 98% 103%,#c7afff,transparent 58%),linear-gradient(115deg,#cff6ff,#e6ecff);margin:0;padding:16px;color:#16284c;user-select:none}
+[data-theme=dark] body{--edge:#c9dcff38;--paper:#bacaff16;--muted:#c8d6f5;--active:#acdaff;background:radial-gradient(ellipse at 0% 40%,#0d4865,transparent 61%),linear-gradient(135deg,#102341,#22194a);color:white}
+main{border:1px solid var(--edge);background:var(--paper);border-radius:24px;padding:20px;box-shadow:inset 0 1px 5px var(--edge),0 5px 16px #07186219;height:384px;animation:open .24s ease-out}
+@keyframes open{from{transform:translateY(5px);opacity:.2}}header,footer{display:flex;align-items:center;justify-content:space-between;gap:8px}header{font-weight:680;font-size:19px}
+section{margin:15px 0 10px;display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
+button{color:inherit;cursor:pointer;background:var(--paper);border:1px solid var(--edge);border-radius:13px;font:550 14px "Segoe UI";height:38px;transition:background .2s,transform .2s}
+button:hover{transform:translateY(-1px)}[aria-pressed=true],#apply{color:white;background:#2367ed;box-shadow:inset 0 2px 3px #ffffff57,0 3px 12px #16338625}
+#apply{padding:0 20px}button:disabled{opacity:.55;cursor:default}
+#cancel{font-size:20px;height:30px;width:32px}#model{grid-column:span 3;color:var(--active)}#model[aria-pressed=true]{color:white}
+pre{margin:0 0 12px;font:16px/1.5 "Segoe UI";height:137px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;padding:12px;border-radius:14px;background:var(--paper)}
+body:has(#model:not([hidden])) pre{height:92px}small{color:var(--muted)}</style>
+<main><header>Правка выделения<button id="cancel" aria-label="Закрыть">×</button></header>
+<section><button data-mode="correct">Исправить</button><button data-mode="punctuation">Знаки</button><button data-mode="layout">Раскладка</button>
+<button data-mode="polish">Грамотнее</button><button data-mode="formal">Официально</button><button data-mode="case">Регистр</button><button id="model" data-mode="model" {{MODEL}}>Улучшить через локальную модель</button></section>
+<pre id="result"></pre><footer><small id="state" role="status">Предпросмотр</small><button id="apply" disabled>Заменить</button></footer></main>
+<script>
+const post=action=>window.ipc.postMessage(action);
+const items=[...document.querySelectorAll('[data-mode]')];
+window.show=msg=>{result.textContent=msg.text;apply.disabled=!msg.apply;state.textContent=msg.error?'Проверьте Ollama и имя модели':msg.same?'Нет изменений':msg.apply?'Предпросмотр':'Формат текста не поддерживается'};
+items.forEach(el=>el.onclick=()=>{
+ items.forEach(item=>item.setAttribute('aria-pressed',String(item===el)));
+ apply.disabled=true;state.textContent='Обработка…';post(el.dataset.mode);
+});
+cancel.onclick=()=>post('cancel');apply.onclick=()=>post('apply');
+document.onkeydown=e=>{if(e.key==='Escape')cancel.click();};
+items[0].click();
+</script></html>

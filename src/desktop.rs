@@ -1,11 +1,20 @@
 //! Windows adapter. Key notifications convey timing and boundaries only.
 //! Actual words come exclusively from a checked, focused UI Automation range.
+mod assist;
 mod draft;
+pub(crate) use assist::commit;
+pub(crate) fn supported(text: &str) -> bool {
+    draft::safe(text)
+}
 mod notepad;
 #[cfg(test)]
 mod tests;
 mod wave;
-use crate::{App, Event, engine::Mode};
+use crate::{
+    App, Event,
+    engine::{Activity, Mode, Profile},
+    palette,
+};
 use std::sync::{
     OnceLock,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -25,6 +34,9 @@ use windows::{
 #[derive(Copy, Clone)]
 enum Action {
     Edit,
+    Accept,
+    Menu,
+    Apply,
     Paste,
     Space,
     Back,
@@ -43,6 +55,9 @@ static QUEUE: OnceLock<Sender<Signal>> = OnceLock::new();
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
+pub fn reset() {
+    notify(Action::Reset);
+}
 pub fn enable(enabled: bool) {
     if ACTIVE.swap(enabled, Ordering::Relaxed) != enabled {
         notify(Action::Reset);
@@ -59,6 +74,7 @@ fn shortcut() -> bool {
 }
 fn notify(action: Action) {
     if let Some(q) = QUEUE.get() {
+        assist::dismiss();
         let signal = Signal {
             action,
             hwnd: unsafe { GetForegroundWindow().0 as isize },
@@ -80,6 +96,14 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
                     Action::ShiftDown
                 }),
                 _ if up => (),
+                VK_TAB if !shortcut() && !pressed(VK_SHIFT) && assist::accept() => {
+                    notify(Action::Accept);
+                    return LRESULT(1);
+                }
+                VK_ESCAPE if assist::accept() => {
+                    notify(Action::Reset);
+                    return LRESULT(1);
+                }
                 VK_V if pressed(VK_CONTROL) && !pressed(VK_MENU) => notify(Action::Paste),
                 VK_INSERT if pressed(VK_SHIFT) && !shortcut() => notify(Action::Paste),
                 _ if shortcut() => notify(Action::Reset),
@@ -137,8 +161,21 @@ pub fn start(app: App, proxy: EventLoopProxy<Event>) {
             let _ = errors.send_event(Event::Unavailable);
             return;
         };
+        let modifiers = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
+        let _ = RegisterHotKey(None, 1, modifiers, VK_SPACE.0 as u32);
+        let _ = RegisterHotKey(None, 2, modifiers, 0x50);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            if msg.message == WM_HOTKEY {
+                match msg.wParam.0 {
+                    1 if ACTIVE.load(Ordering::Relaxed) => notify(Action::Menu),
+                    2 => {
+                        let _ = errors.send_event(Event::Pause);
+                    }
+                    _ => {}
+                }
+                continue;
+            }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -270,13 +307,13 @@ fn field(uia: &IUIAutomation, limit: usize, app: &str) -> Option<Field> {
 fn active_caret(
     element: &IUIAutomationElement,
     pattern: &IUIAutomationTextPattern,
-    app: &str,
+    _app: &str,
 ) -> Option<IUIAutomationTextRange> {
     unsafe {
         let selection = pattern.GetSelection().ok()?;
         let cursor = match selection.Length().ok()? {
             1 => selection.GetElement(0).ok()?,
-            0 if app == CODEX => {
+            0 => {
                 let extended = element
                     .GetCurrentPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id)
                     .ok()?;
@@ -307,6 +344,16 @@ fn inspect_field(
     app: &str,
     status: &mut Check,
 ) -> Option<Field> {
+    let (element, pattern) = focused(uia, app, status)?;
+    *status = Check::Selection;
+    let caret = active_caret(&element, &pattern, app)?;
+    read_field(element, pattern, caret, limit, status)
+}
+fn focused(
+    uia: &IUIAutomation,
+    app: &str,
+    status: &mut Check,
+) -> Option<(IUIAutomationElement, IUIAutomationTextPattern)> {
     *status = Check::Unavailable;
     unsafe {
         let element = uia.GetFocusedElement().ok()?;
@@ -317,8 +364,7 @@ fn inspect_field(
             || element.CurrentIsPassword().ok()?.as_bool()
             || !(kind == UIA_EditControlTypeId
                 || kind == UIA_DocumentControlTypeId
-                || app == CODEX
-                    && [UIA_GroupControlTypeId, UIA_CustomControlTypeId].contains(&kind))
+                || [UIA_GroupControlTypeId, UIA_CustomControlTypeId].contains(&kind))
         {
             return None;
         }
@@ -332,8 +378,13 @@ fn inspect_field(
             "urlbar",
             "addressedit",
             "password",
-            "monaco",
-            "codeeditor",
+            "passcode",
+            "xterm",
+            "terminal",
+            "pinentry",
+            "credit-card",
+            "cardnumber",
+            "one-time-code",
             "richeditd2dpt-password",
         ]
         .iter()
@@ -346,13 +397,21 @@ fn inspect_field(
             .unwrap_or_default()
             .to_string()
             .to_lowercase();
-        if app == CODEX {
+        {
             let role = element
                 .CurrentAriaRole()
                 .unwrap_or_default()
                 .to_string()
                 .to_ascii_lowercase();
-            if !composer(kind, &class, &id, &role) {
+            let trusted_document = matches!(
+                app,
+                "winword.exe" | "notepad.exe" | TELEGRAM | "outlook.exe"
+            ) && kind == UIA_DocumentControlTypeId;
+            let source_editor = matches!(app, "code.exe" | "cursor.exe")
+                && kind == UIA_EditControlTypeId
+                && class.contains("monaco")
+                && !id.contains("terminal");
+            if !trusted_document && !source_editor && !composer(kind, &class, &id, &role) {
                 return None;
             }
         }
@@ -363,6 +422,15 @@ fn inspect_field(
             "address and search",
             "omnibox",
             "passwd",
+            "passcode",
+            "one-time-code",
+            "otp-input",
+            "credit-card",
+            "cardnumber",
+            "security-code",
+            "addressbar",
+            "api-key",
+            "secret",
         ]
         .iter()
         .any(|s| id.contains(s))
@@ -370,12 +438,8 @@ fn inspect_field(
             return None;
         }
         let val = element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId);
-        if let Ok(value) = &val {
-            if value.CurrentIsReadOnly().ok()?.as_bool() {
-                return None;
-            }
-        } else if kind == UIA_DocumentControlTypeId
-            && !matches!(app, "winword.exe" | "notepad.exe" | TELEGRAM | CODEX)
+        if let Ok(value) = &val
+            && value.CurrentIsReadOnly().ok()?.as_bool()
         {
             return None;
         }
@@ -383,8 +447,17 @@ fn inspect_field(
         let pattern = element
             .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
             .ok()?;
-        *status = Check::Selection;
-        let caret = active_caret(&element, &pattern, app)?;
+        Some((element, pattern))
+    }
+}
+fn read_field(
+    element: IUIAutomationElement,
+    pattern: IUIAutomationTextPattern,
+    caret: IUIAutomationTextRange,
+    limit: usize,
+    status: &mut Check,
+) -> Option<Field> {
+    unsafe {
         // Chromium providers can move ranges across node boundaries.
         // Cap both endpoints to this field before requesting any text.
         let document = pattern.DocumentRange().ok()?;
@@ -419,7 +492,7 @@ fn inspect_field(
             return None;
         }
         *status = Check::Unavailable;
-        if app == CODEX && limit > MAX_CONTEXT {
+        if limit > MAX_CONTEXT {
             let text = draft::read(&document)?;
             if text.chars().count() > MAX_DRAFT {
                 *status = Check::TooLong;
@@ -478,7 +551,7 @@ fn inspect_field(
                 .ok()?;
         }
         let before = range.GetText(384).ok()?.to_string();
-        let (text, start) = text_at_caret(&before, count, matches!(app, TELEGRAM | CODEX))?;
+        let (text, start) = text_at_caret(&before, count, true)?;
         Some(Field {
             element,
             caret,
@@ -580,12 +653,11 @@ fn replace(
     new: &str,
     app: &str,
 ) -> Option<Field> {
-    if app == CODEX
-        && (field.text.contains('\n')
-            || field.text.chars().count() > MAX_CONTEXT
-            || new.chars().count() > MAX_CONTEXT)
+    if field.text.contains('\n')
+        || field.text.chars().count() > MAX_CONTEXT
+        || new.chars().count() > MAX_CONTEXT
     {
-        return draft::replace_lines(uia, hwnd, stamp, field, new);
+        return draft::replace_lines(uia, hwnd, stamp, field, new, app);
     }
     if new.chars().count() > MAX_CONTEXT || new.trim().is_empty() || field.text == new {
         return None;
@@ -657,15 +729,14 @@ fn replace(
             .ok()?;
         let live = active_caret(&field.element, &pattern, app)?;
         if !live.Compare(&field.caret).is_ok_and(|same| same.as_bool())
-            && (app != CODEX
-                || live
-                    .CompareEndpoints(
-                        TextPatternRangeEndpoint_End,
-                        &field.caret,
-                        TextPatternRangeEndpoint_End,
-                    )
-                    .ok()?
-                    != 0)
+            && (live
+                .CompareEndpoints(
+                    TextPatternRangeEndpoint_End,
+                    &field.caret,
+                    TextPatternRangeEndpoint_End,
+                )
+                .ok()?
+                != 0)
         {
             return None;
         }
@@ -686,12 +757,18 @@ fn replace(
             range.Select().ok()?;
             // Some Qt providers return success even when the editor rejected
             // the selection. Never inject text unless that exact range is live.
-            let selected = app != TELEGRAM
-                || pattern
-                    .GetSelection()
-                    .and_then(|ranges| ranges.GetElement(0))
-                    .and_then(|r| r.Compare(&range))
-                    .is_ok_and(|same| same.as_bool());
+            let selected = draft::wait_for(|| {
+                current(hwnd, stamp)
+                    && pattern
+                        .GetSelection()
+                        .and_then(|ranges| ranges.GetElement(0))
+                        .is_ok_and(|r| {
+                            r.GetText(384).is_ok_and(|v| v == old_tail.as_str())
+                                && [TextPatternRangeEndpoint_Start, TextPatternRangeEndpoint_End]
+                                    .into_iter()
+                                    .all(|edge| r.CompareEndpoints(edge, &range, edge) == Ok(0))
+                        })
+            });
             if !selected
                 || !current(hwnd, stamp)
                 || SendInput(&keys, size_of::<INPUT>() as i32) != keys.len() as u32
@@ -788,6 +865,7 @@ fn preserves_words(before: &str, after: &str) -> bool {
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Job {
+    Accept,
     Boundary,
     Pause,
     Paste,
@@ -805,6 +883,9 @@ struct Session {
     history: Vec<Undo>,
     last: Option<Instant>,
     check: Check,
+    hint: Option<assist::Hint>,
+    activity: Option<Activity>,
+    typed: usize,
 }
 
 impl Session {
@@ -816,6 +897,9 @@ impl Session {
             || matches!(s.action, Action::Reset | Action::Paste)
         {
             *self = Self::default();
+        }
+        if !matches!(s.action, Action::Accept) {
+            self.hint = None;
         }
         self.last = Some(s.now);
         self.hwnd = s.hwnd;
@@ -846,7 +930,10 @@ impl Session {
                 }
                 self.shift_tap = false;
             }
-            Action::Reset => (),
+            Action::Reset | Action::Menu | Action::Apply => (),
+            Action::Accept => {
+                self.pending = Some((s.now, Job::Accept));
+            }
             Action::Paste => {
                 self.count = 1;
                 self.pending = Some((s.now + Duration::from_millis(delay), Job::Paste));
@@ -865,6 +952,9 @@ impl Session {
                 self.shift_tap = false;
                 self.last_shift = None;
                 let space = matches!(s.action, Action::Space);
+                if space {
+                    self.typed += 1;
+                }
                 self.pending = Some((
                     s.now + Duration::from_millis(if space { 30 } else { delay }),
                     if space { Job::Boundary } else { Job::Pause },
@@ -888,12 +978,14 @@ impl Session {
         let result = self.apply_in(app, uia, job, &name, |words| {
             let _ = proxy.send_event(Event::Learn(words));
         });
-        if name == CODEX
-            && self.check != Check::Waiting
+        if let Some(a) = self.activity.take() {
+            let _ = proxy.send_event(Event::Activity(a));
+        }
+        if self.check != Check::Waiting
             && current(hwnd, self.stamp)
             && (job != Job::Boundary || result.is_some())
         {
-            let _ = proxy.send_event(Event::CodexCheck(self.check, job == Job::Paste));
+            let _ = proxy.send_event(Event::Check(name, self.check, job == Job::Paste));
         }
         result
     }
@@ -906,33 +998,23 @@ impl Session {
         learn: impl FnOnce(Vec<String>),
     ) -> Option<()> {
         let hwnd = HWND(self.hwnd as _);
+        self.activity = None;
         let cfg = app.config();
-        if !cfg.enabled
-            || !cfg.apps.get(name).copied().unwrap_or(false)
-            || job == Job::Paste && name != CODEX
-        {
+        if !cfg.allows(name) {
             return None;
         }
+        let profile = cfg.profile(name);
+        let cfg = cfg.for_program(name);
         // Qt can change the number of characters independently of keyboard
         // events. Re-read the end of the active draft instead of counting keys.
-        let whole = name == CODEX
-            && (job == Job::Paste
-                || (job == Job::Undo
-                    && self.history.last().is_some_and(|u| {
-                        u.after.contains('\n') || u.after.chars().count() > MAX_CONTEXT
-                    })));
-        let limit = if whole {
-            MAX_DRAFT
-        } else if matches!(name, TELEGRAM | CODEX) {
-            MAX_CONTEXT
-        } else {
-            self.count
-        };
+        let whole = job == Job::Paste
+            || (job == Job::Undo
+                && self.history.last().is_some_and(|u| {
+                    u.after.contains('\n') || u.after.chars().count() > MAX_CONTEXT
+                }));
+        let limit = if whole { MAX_DRAFT } else { MAX_CONTEXT };
         let mut read = inspect_field(uia, limit, name, &mut self.check);
-        if read.is_none()
-            && name == CODEX
-            && matches!(self.check, Check::Unavailable | Check::Selection)
-        {
+        if read.is_none() && matches!(self.check, Check::Unavailable | Check::Selection) {
             for delay in [35, 80] {
                 std::thread::sleep(Duration::from_millis(delay));
                 if !current(hwnd, self.stamp) {
@@ -979,10 +1061,21 @@ impl Session {
             self.preserved = restored.rsplit('\n').next().unwrap_or("").to_string();
             self.history.pop();
             self.check = Check::Undone;
+            self.activity = Some(Activity {
+                undone: true,
+                ..Default::default()
+            });
             return Some(());
         }
         if job == Job::Boundary && !field.text.ends_with([' ', '\u{a0}']) {
             return None;
+        }
+        let mut a = Activity::default();
+        if !matches!(job, Job::Paste | Job::Accept) && self.typed > 0 {
+            a.typed = std::mem::take(&mut self.typed);
+            if cfg.personalize && field.text.ends_with([' ', '\u{a0}']) {
+                app.engine.observe(&field.text, &mut a);
+            }
         }
         let mode = match (job, name) {
             (Job::Paste, _) => Mode::Full,
@@ -995,17 +1088,37 @@ impl Session {
             .strip_prefix(&self.preserved)
             .unwrap_or(&field.text);
         let prefix = &field.text[..field.text.len() - suffix.len()];
-        let mut result = app.engine.correct(
-            suffix,
-            &cfg,
-            mode,
-            if prefix.is_empty() {
-                field.start
-            } else {
-                prefix.trim_end().ends_with(['.', '!', '?'])
-            },
-        );
+        let mut result = if job == Job::Accept {
+            let hint = self.hint.take()?;
+            if !hint.matches(uia, &field) || !cfg.suggestions {
+                return None;
+            }
+            a.saved = hint.tail.chars().count();
+            crate::engine::Correction {
+                text: format!("{}{}", suffix, hint.tail),
+                ..Default::default()
+            }
+        } else if profile == Profile::Programming {
+            app.engine.keywords_only(suffix, &cfg, mode)
+        } else {
+            app.engine.correct(
+                suffix,
+                &cfg,
+                mode,
+                if prefix.is_empty() {
+                    field.start
+                } else {
+                    prefix.trim_end().ends_with(['.', '!', '?'])
+                },
+            )
+        };
         result.text.insert_str(0, prefix);
+        if a.typed > 0 && (cfg.statistics || cfg.personalize) {
+            self.activity = Some(a);
+        }
+        if job == Job::Pause && result.text == field.text && self.preserved.is_empty() {
+            self.hint = assist::hint(app, &cfg, hwnd, self.stamp, &field);
+        }
         if result.text == field.text {
             self.check = if self
                 .history
@@ -1018,8 +1131,9 @@ impl Session {
             };
             return None;
         }
+        let template = job == Job::Boundary && cfg.expand(suffix).is_some();
         if !app.enabled()
-            || !preserves_words(&field.text, &result.text)
+            || !template && job != Job::Accept && !preserves_words(&field.text, &result.text)
             || !current(hwnd, self.stamp)
         {
             return None;
@@ -1044,6 +1158,30 @@ impl Session {
             switch(hwnd, lang);
         }
         self.check = Check::Changed;
+        if cfg.statistics || cfg.personalize {
+            let change = self.activity.get_or_insert_with(Activity::default);
+            change.changed = true;
+            if change.term.is_some() && !result.learn.is_empty() {
+                change.term = None;
+                change.pair = None;
+            }
+            if job != Job::Paste {
+                change.typos = result.learn.clone();
+            }
+            if template || job == Job::Accept {
+                change.saved = after
+                    .text
+                    .chars()
+                    .count()
+                    .saturating_sub(field.text.chars().count());
+            }
+        }
+        if template || job == Job::Accept {
+            self.preserved = after.text.clone();
+        }
+        if job == Job::Pause && self.preserved.is_empty() {
+            self.hint = assist::hint(app, &cfg, hwnd, self.stamp, &after);
+        }
         self.count = result.text.chars().count().min(MAX_CONTEXT);
         if self.history.len() >= 12 {
             self.history.remove(0);
@@ -1063,23 +1201,25 @@ fn worker(app: App, proxy: &EventLoopProxy<Event>, uia: &IUIAutomation, rx: Rece
     let mut session = Session::default();
     let mut timing_window = None;
     let mut telegram = false;
-    let mut codex = false;
+    let mut selection = None;
     loop {
         let wait = session
             .pending
             .map(|(at, _)| at.saturating_duration_since(Instant::now()))
             .unwrap_or(Duration::from_secs(60));
         match rx.recv_timeout(wait) {
-            Ok(mut signal) => {
+            Ok(signal) => {
+                if matches!(signal.action, Action::Menu | Action::Apply) {
+                    session = Session::default();
+                    let _ = assist::dispatch(&app, proxy, uia, signal, &mut selection);
+                    continue;
+                }
                 if app.enabled() && timing_window != Some(signal.hwnd) {
                     timing_window = Some(signal.hwnd);
                     let name = process_name(HWND(signal.hwnd as _));
                     telegram = name.as_deref() == Some(TELEGRAM);
-                    codex = name.as_deref() == Some(CODEX);
                 }
-                if matches!(signal.action, Action::Paste) && !codex {
-                    signal.action = Action::Reset;
-                }
+
                 let (enabled, delay) = app.state(telegram);
                 if enabled {
                     session.signal(signal, delay);

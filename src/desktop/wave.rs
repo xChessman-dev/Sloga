@@ -62,6 +62,16 @@ fn bounds(range: &IUIAutomationTextRange) -> Option<Vec<Line>> {
     }
 }
 
+pub(super) fn anchor(field: &Field) -> Option<(i32, i32)> {
+    unsafe {
+        let range = field.caret.Clone().ok()?;
+        range
+            .MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -1)
+            .ok()?;
+        let line = *bounds(&range)?.last()?;
+        Some((line.x + line.width - 3, line.y + line.height))
+    }
+}
 fn extent(before: &str, after: &str) -> (usize, bool) {
     let common = before
         .chars()
