@@ -24,6 +24,13 @@ impl Drop for TestCom {
 fn codex_message_field_only() {
     assert!(composer(UIA_EditControlTypeId, "", "", "textbox"));
     assert!(composer(
+        UIA_GroupControlTypeId,
+        "tiptap prosemirror",
+        "",
+        "textbox"
+    ));
+    assert!(!composer(UIA_GroupControlTypeId, "", "", "group"));
+    assert!(composer(
         UIA_DocumentControlTypeId,
         "tiptap prosemirror",
         "",
@@ -44,6 +51,36 @@ fn codex_message_field_only() {
         text_at_caret("older text\n\u{fffc}привет", 180, true),
         Some(("привет".into(), true))
     );
+}
+#[test]
+fn paste_debounces_and_does_not_follow_the_user_into_other_fields() {
+    let mut session = Session::default();
+    let mut stamp = 0;
+    let mut send = |session: &mut Session, hwnd, action| {
+        stamp += 1;
+        session.signal(
+            Signal {
+                action,
+                hwnd,
+                stamp,
+                now: Instant::now(),
+            },
+            350,
+        )
+    };
+    send(&mut session, 12, Action::Paste);
+    send(&mut session, 12, Action::Space);
+    send(&mut session, 12, Action::Edit);
+    assert!(matches!(session.pending, Some((_, Job::Paste))));
+    send(&mut session, 12, Action::Reset);
+    assert!(session.pending.is_none());
+    send(&mut session, 12, Action::Paste);
+    send(&mut session, 18, Action::Edit);
+    assert!(matches!(session.pending, Some((_, Job::Pause))));
+    assert!(!draft::safe("text\u{fffc}"));
+    assert!(!draft::safe(&"я".repeat(MAX_DRAFT + 1)));
+    assert!(!draft::safe("привет\tмир"));
+    assert!(draft::safe(crate::tests::CHAT_SAMPLE));
 }
 
 #[test]
@@ -79,8 +116,7 @@ fn notepad_roundtrip() {
     assert_eq!(result.text, expected);
     unsafe {
         let _com = TestCom::start();
-        let uia: IUIAutomation =
-            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).unwrap();
+        let uia = automation().unwrap();
         let hwnd = GetForegroundWindow();
         assert_eq!(
             process_name(hwnd).as_deref(),
@@ -252,14 +288,14 @@ fn webview_edit_and_undo() {
         <div id="chatSloga" contenteditable="true" role="textbox">я думаю что всё получится</div>
         <div id="composeSloga" class="tiptap ProseMirror" contenteditable="true" role="textbox" aria-multiline="true"><p>превет саша</p></div>
         <div id="techSloga" class="ProseMirror" contenteditable="true" role="textbox" style="white-space:pre-wrap"><p>const x = useSatte(false); </p></div>
+        <div id="pasteSloga" class="ProseMirror" contenteditable="true" role="textbox" aria-multiline="true" style="white-space:pre-wrap"></div>
         <script>testSloga.focus();testSloga.setSelectionRange(7,7)</script>"#
     ).build(&win).unwrap();
     win.set_focus();
     web.focus().unwrap();
     let join = std::thread::spawn(move || unsafe {
         let _com = TestCom::start();
-        let uia: IUIAutomation =
-            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).unwrap();
+        let uia = automation().unwrap();
         let hwnd = HWND(hwnd as _);
         let wait = |id: &str| {
             for _ in 0..40 {
@@ -354,6 +390,42 @@ fn webview_edit_and_undo() {
                 .apply_in(&app, &uia, Job::Undo, CODEX, |_| {})
                 .is_none()
         );
+        proxy.send_event(6).unwrap();
+        wait("pasteSloga");
+        let mut cfg = app.config();
+        cfg.apps.insert(CODEX.to_owned(), true);
+        cfg.code = false;
+        app.set(cfg).unwrap();
+        session.signal(
+            Signal {
+                action: Action::Paste,
+                hwnd: hwnd.0 as isize,
+                stamp: 0,
+                now: Instant::now(),
+            },
+            350,
+        );
+        let (_, job) = session.pending.take().unwrap();
+        assert!(job == Job::Paste);
+        let applied = session.apply_in(&app, &uia, job, CODEX, |_| {});
+        assert!(applied.is_some(), "paste failed: {:?}", session.check);
+        assert_eq!(
+            field(&uia, MAX_DRAFT, CODEX)
+                .unwrap()
+                .text
+                .replace('\u{a0}', " "),
+            crate::tests::CHAT_RESULT
+        );
+        session
+            .apply_in(&app, &uia, Job::Undo, CODEX, |_| {})
+            .expect("undo paste");
+        assert_eq!(
+            field(&uia, MAX_DRAFT, CODEX)
+                .unwrap()
+                .text
+                .replace('\u{a0}', " "),
+            crate::tests::CHAT_SAMPLE
+        );
         proxy.send_event(2).unwrap();
     });
     let end = Instant::now() + Duration::from_secs(25);
@@ -371,6 +443,10 @@ fn webview_edit_and_undo() {
         }
         if let WindowEvent::UserEvent(5)=event{
             web.evaluate_script("techSloga.focus();getSelection().selectAllChildren(techSloga.firstChild);getSelection().collapseToEnd()").unwrap();
+        }
+        if let WindowEvent::UserEvent(6)=event{
+            let rows=serde_json::to_string(&crate::tests::CHAT_SAMPLE.lines().collect::<Vec<_>>()).unwrap();
+            web.evaluate_script(&format!("for(const text of {rows}){{let p=document.createElement('p');p.textContent=text;pasteSloga.append(p)}};pasteSloga.focus();getSelection().selectAllChildren(pasteSloga.lastChild);getSelection().collapseToEnd()")).unwrap();
         }
         timed_out=Instant::now()>end;
         if join.is_finished() || timed_out {

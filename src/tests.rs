@@ -45,7 +45,8 @@ fn catalog_and_author_link() {
             match serde_json::from_str::<crate::Request>(&data){
                 Ok(crate::Request::Ready)=>{
                     let state=serde_json::json!({"cfg":Settings{motion:false,..Settings::default()},"available":true});
-                    web.evaluate_script(&format!("window.receive({state});")).unwrap();
+                    let example=serde_json::to_string(CHAT_SAMPLE).unwrap();
+                    web.evaluate_script(&format!("window.receive({state});window.testDraft={example};")).unwrap();
                     web.evaluate_script(r#"
                        (()=>{
                          const author=document.getElementById('author');
@@ -72,14 +73,33 @@ fn catalog_and_author_link() {
                               getComputedStyle(document.querySelector('.sky.night')).display!=='none',
                               getComputedStyle(document.querySelector('.sky:not(.night)')).display!=='none'];
                          });
-                         window.ipc.postMessage(JSON.stringify({
+                         window.receive({check:'changed',pasted:true});
+                         window.testReport={
                             href:author.href,credit:author.textContent,icons:author.querySelectorAll('svg,img').length,
+                            status:document.querySelector('#app-list [role=status]').textContent,
                             category:getComputedStyle(document.getElementById('category')).appearance,queries,looks
-                         }));
+                         };
+                         const box=document.getElementById('editor');
+                         box.value=window.testDraft;
+                         box.setSelectionRange(box.value.length,box.value.length);
+                         box.dispatchEvent(new InputEvent('input',{inputType:'insertFromPaste'}));
                        })()
                     "#).unwrap();
                 }
                 Ok(crate::Request::Author)=>author=true,
+                Ok(crate::Request::Correct{id,input,mode,start})=>{
+                    assert!(matches!(mode.as_str(),"paste"|"all"));
+                    let result=ENGINE.correct(&input,&Settings{code:false,..Settings::default()},Mode::Full,start);
+                    let msg=serde_json::json!({"id":id,"result":result});
+                    web.evaluate_script(&format!("window.receive({msg});")).unwrap();
+                    if mode=="paste"{
+                        assert_eq!(input,CHAT_SAMPLE);
+                        web.evaluate_script("window.testReport.automatic=document.getElementById('result').textContent;document.getElementById('apply').click();").unwrap();
+                    }else{
+                        assert_eq!(input,CHAT_RESULT);
+                        web.evaluate_script("window.testReport.manual=document.getElementById('result').textContent;window.ipc.postMessage(JSON.stringify(window.testReport));").unwrap();
+                    }
+                }
                 Ok(crate::Request::Save{cfg})=>{themes.push(cfg.theme);saved.push(cfg.languages);},
                 _=>{report=serde_json::from_str::<serde_json::Value>(&data).ok();*flow=ControlFlow::Exit;}
             }
@@ -87,6 +107,14 @@ fn catalog_and_author_link() {
     });
     let report = report.expect("UI did not respond");
     assert!(author);
+    assert_eq!(report["automatic"], "Исправлено");
+    assert_eq!(report["manual"], "Уже исправлено");
+    assert!(
+        report["status"]
+            .as_str()
+            .unwrap()
+            .ends_with("Вставка. Исправлено")
+    );
     assert_eq!(report["href"], "https://t.me/xchessman");
     assert_eq!(report["credit"], "by xChessman");
     assert_eq!(report["icons"], 0);
@@ -110,10 +138,73 @@ fn catalog_and_author_link() {
 }
 use std::sync::LazyLock;
 static ENGINE: LazyLock<Engine> = LazyLock::new(Engine::new);
+
+pub(crate) const CHAT_SAMPLE: &str = "Да, блин привет как у тебя дела? \\\nПривет, как дела? \\\nА ыт, что думал мы не придём? \\\nНу крч хзщ когда идти, но с другой стороны зачем";
+pub(crate) const CHAT_RESULT: &str = "Да, блин, привет! Как у тебя дела? \\\nПривет, как дела? \\\nА ты что думал, мы не придём? \\\nНу, крч, хз, когда идти, но, с другой стороны, зачем?";
+#[test]
+fn informal_multiline_prompt() {
+    let (input, expected) = (CHAT_SAMPLE, CHAT_RESULT);
+    for code in [false, true] {
+        let cfg = Settings {
+            code,
+            ..Default::default()
+        };
+        for mode in [Mode::Full, Mode::Pause] {
+            for newline in ["\n", "\r\n", " \\\n"] {
+                let before = input.replace(" \\\n", newline);
+                let after = expected.replace(" \\\n", newline);
+                let fixed = ENGINE.correct(&before, &cfg, mode, true);
+                assert_eq!(fixed.text, after, "code={code}");
+                assert_eq!(
+                    ENGINE.correct(&after, &cfg, mode, true).text,
+                    after,
+                    "must be idempotent"
+                );
+            }
+        }
+    }
+}
 fn full(text: &str) -> String {
     ENGINE
         .correct(text, &Settings::default(), Mode::Full, true)
         .text
+}
+#[test]
+fn conversation_rules_are_scoped() {
+    for (input, expected) in [
+        (
+            "с другой стороны дома есть вход",
+            "С другой стороны дома есть вход",
+        ),
+        (
+            "с другой стороны я не против",
+            "С другой стороны, я не против",
+        ),
+        ("ну да", "Ну да"),
+        ("ну крч я дома", "Ну, крч, я дома"),
+        ("короче чем обычно", "Короче чем обычно"),
+        ("ты что думал мы не придём?", "Ты что думал, мы не придём?"),
+        ("он пишет что нет правок", "Он пишет, что нет правок"),
+        (
+            "он опят ничего не исправляет",
+            "Он опять ничего не исправляет",
+        ),
+        ("много опят", "Много опят"),
+        ("я не знаю зачем", "Я не знаю, зачем"),
+        ("привет как дела\nкак ты", "Привет, как дела?\nКак ты?"),
+        ("C:\\src\\hello.rs", "C:\\src\\hello.rs"),
+    ] {
+        assert_eq!(full(input), expected, "{input}");
+    }
+    let cfg = Settings {
+        punctuation: false,
+        spelling: false,
+        ..Default::default()
+    };
+    assert_eq!(
+        ENGINE.correct(CHAT_SAMPLE, &cfg, Mode::Full, true).text,
+        CHAT_SAMPLE
+    );
 }
 #[test]
 fn misplaced_space_in_a_question() {

@@ -18,7 +18,7 @@ const options=[
  ['code','Режим кодинга','CodeXml']
 ];
 const programs=[
- ['codex.exe','Codex','CodeXml','Поле сообщения'],['telegram.exe','Telegram','Send'],['winword.exe','Microsoft Word','FileText'],['notepad.exe','Блокнот','NotebookPen'],
+ ['codex.exe','Codex','CodeXml','Ожидаю ввод или Ctrl+V в поле сообщения'],['telegram.exe','Telegram','Send'],['winword.exe','Microsoft Word','FileText'],['notepad.exe','Блокнот','NotebookPen'],
  ['chrome.exe','Google Chrome','Globe'],['browser.exe','Яндекс Браузер','Globe'],
  ['msedge.exe','Microsoft Edge','Globe'],['firefox.exe','Mozilla Firefox','Globe'],
  ['brave.exe','Brave','Globe'],['opera.exe','Opera','Globe']
@@ -30,6 +30,18 @@ function rows(target,items,apps=false){
 }
 rows('#options',options);
 rows('#app-list',programs,true);
+const codexStatus=$('[data-exe="codex.exe"]').closest('.setting').querySelector('small');
+codexStatus.setAttribute('role','status');
+const checkMessages={
+ protected:'Поле защищено или формат текста не поддерживается',
+ unavailable:'Windows не дала доступ к тексту поля',
+ selection:'Поставьте курсор в конец текста без выделения',
+ toolong:'Вставлено больше 1600 символов',
+ unchanged:'Проверено, новых правок нет',
+ unconfirmed:'Не удалось подтвердить замену. Проверьте текст',
+ changed:'Исправлено',
+ undone:'Правка отменена'
+};
 rows('#code-options',[
  ['code','Режим кодинга','CodeXml','Сохранять регистр, переменные и строки в коде.'],
  ['fix_keywords','Исправлять ключевые слова','SpellCheck','Только явные опечатки в выбранных языках, например retrun → return.']
@@ -412,8 +424,9 @@ editor.oninput=e=>{
  if(e.isComposing)return;
  if(edits.length&&!editor.value.startsWith(edits.at(-1).text)){edits.length=0;undoButton.disabled=true}
  $('#result').textContent='';
- if(/\s$/u.test(editor.value))check('space');
- pauseTimer=setTimeout(()=>check('pause'),cfg.delay);
+ const pasted=e.inputType==='insertFromPaste';
+ if(!pasted && /\s$/u.test(editor.value))check('space');
+ pauseTimer=setTimeout(()=>check(pasted?'paste':'pause'),cfg.delay);
 };
 let lastTap=-Infinity,shift=false;
 document.addEventListener('keydown',e=>{
@@ -428,6 +441,11 @@ document.addEventListener('keyup',e=>{
  }
 });
 window.receive=msg=>{
+ if(msg.check){
+   const time=new Date().toLocaleTimeString('ru-RU');
+   codexStatus.textContent=time+' — '+(msg.pasted?'Вставка':'Ввод')+'. '+checkMessages[msg.check];
+   return;
+ }
  if(msg.cfg){
    cfg=msg.cfg;sync();
    $('#warning').hidden=msg.available;
@@ -438,7 +456,7 @@ window.receive=msg=>{
  const {learn}=msg.result,{original,mode,prefix}=pending,text=prefix+msg.result.text;pending=null;
  if(mode!=='all' && (editor.selectionStart!==original.length||editor.selectionEnd!==original.length))return;
  if(text===original){
-   if(mode==='all')$('#result').textContent='Нет правок';
+   if(mode==='all'||mode==='paste')$('#result').textContent=edits.at(-1)?.text===text?'Уже исправлено':'Нет правок';
    return;
  }
  edits.push({original,text,learn:demo?[]:learn});

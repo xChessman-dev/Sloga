@@ -1,5 +1,6 @@
 mod agreement;
 mod coding;
+mod conversation;
 mod model;
 mod recovery;
 mod spacing;
@@ -136,7 +137,16 @@ fn restore_case(original: &str, corrected: &str) -> String {
     }
 }
 
+// A Markdown hard break at the end of prose is not a Windows path.
+fn prose_body(text: &str) -> &str {
+    let tail = text.trim_end();
+    tail.strip_suffix('\\')
+        .filter(|s| s.ends_with(char::is_whitespace))
+        .unwrap_or(tail)
+}
+
 fn protected_line(text: &str) -> bool {
+    let text = prose_body(text);
     let plain;
     let text = if text.contains("://") || text.contains('@') {
         plain = text
@@ -199,6 +209,10 @@ fn explicit(word: &str) -> Option<&'static str> {
             "привет"
         }
         "кка" | "какк" | "каак" => "как",
+        "ыт" => "ты",
+        "хзщ" | "хзз" => "хз",
+        "встаил" => "вставил",
+        "испроавляет" => "исправляет",
         "прохо" | "плхо" | "плозо" | "плхоо" => "плохо",
         "пунктуция" | "пунктуацыя" => "пунктуация",
         "пунктуцию" | "пунктуацыю" => "пунктуацию",
@@ -444,6 +458,16 @@ fn comma(prev: &str, current: &str, next: &str, index: usize, first: &str) -> bo
                 | "сказал"
                 | "сказала"
                 | "говорит"
+                | "говорят"
+                | "пишет"
+                | "пишут"
+                | "написал"
+                | "написала"
+                | "написали"
+                | "показывает"
+                | "объясни"
+                | "объяснил"
+                | "поясни"
                 | "понимаю"
                 | "понимаешь"
                 | "понял"
@@ -542,8 +566,13 @@ fn question(line: &str) -> bool {
         || tail.starts_with("hi,")
         || tail.starts_with("hey,");
     let address = tail.split(',').next().unwrap_or("");
+    let aside = tail.rsplit_once(',').is_some_and(|(lead, _)| {
+        lead.trim_end().ends_with("с другой стороны")
+            || lead.trim_end().ends_with("с одной стороны")
+    });
     if clause != tail
         && !greeting
+        && !aside
         && !is_address(address)
         && !matches!(address, "а" | "ну" | "слушай")
     {
@@ -588,7 +617,10 @@ fn question(line: &str) -> bool {
     }
     matches!(
         bare,
-        "как дела"
+        "зачем"
+            | "почему"
+            | "как так"
+            | "как дела"
             | "как ты"
             | "как у тебя дела"
             | "что нового"
@@ -770,6 +802,18 @@ impl Engine {
         {
             value = "hello".into();
         } else if cfg.spelling
+            && key == "опят"
+            && matches!(
+                context.next,
+                "не" | "ничего" | "всё" | "снова" | "забыл" | "пропал"
+            )
+            && matches!(
+                context.prev,
+                "он" | "она" | "я" | "ты" | "мы" | "они" | "кодексе" | ""
+            )
+        {
+            value = "опять".into();
+        } else if cfg.spelling
             && let Some(v) = explicit(&key)
         {
             value = v.into();
@@ -823,12 +867,15 @@ impl Engine {
 
     fn prose(&self, input: &str, cfg: &Settings, mode: Mode, sentence_start: bool) -> Correction {
         let mut out = Correction::default();
-        for (i, line) in input.split_inclusive('\n').enumerate() {
-            if !cfg.enabled || line.len() > 4096 {
-                out.text.push_str(line);
+        for (i, raw_line) in input.split_inclusive('\n').enumerate() {
+            if !cfg.enabled || raw_line.len() > 4096 {
+                out.text.push_str(raw_line);
                 continue;
             }
-            let line = self.repair_spaces(line, cfg, mode);
+            let body = prose_body(raw_line);
+            let tail = &raw_line[body.len()..];
+            let line_start = out.text.len();
+            let line = self.repair_spaces(body, cfg, mode);
             let chunks: Vec<_> = line.split_inclusive(char::is_whitespace).collect();
             let last = chunks.iter().rposition(|w| !w.trim().is_empty());
             let mut items: Vec<(String, String, bool)> = Vec::new();
@@ -890,6 +937,7 @@ impl Engine {
                 // A short hesitation is not proof the last word has ended.
                 // Wait for a delimiter before supplying a missing ending.
                 let unfinished = mode == Mode::Pause
+                    && tail.is_empty()
                     && suffix.is_empty()
                     && Some(j) == last
                     && lang.is_none()
@@ -918,6 +966,9 @@ impl Engine {
                 items.push((decorated, word.to_lowercase(), ending));
                 sentence = ending;
             }
+            if mode.punctuate() && cfg.punctuation {
+                self.conversational_commas(&mut items);
+            }
             let mut first = "";
             let mut index = 0;
             let mut previous = "";
@@ -930,21 +981,26 @@ impl Engine {
                     first = lower.as_str();
                 }
                 let next = items.get(j + 1).map(|p| p.1.as_str()).unwrap_or_default();
+                let greeting_after_intro =
+                    matches!(previous, "привет" | "здравствуйте" | "здравствуй")
+                        && index > 1
+                        && matches!(first, "бля" | "блин" | "да" | "ну" | "ой" | "эх");
                 // A greeting followed by a separate direct question gets its own sentence.
                 // Keep spacing and any punctuation the writer has already supplied.
                 if mode.punctuate()
                     && cfg.punctuation
-                    && ((index == 2
-                        && matches!(
-                            first,
-                            "привет"
-                                | "здравствуй"
-                                | "здравствуйте"
-                                | "hi"
-                                | "hello"
-                                | "hey"
-                        )
-                        && (previous == "мир" || is_address(previous)))
+                    && (greeting_after_intro
+                        || (index == 2
+                            && matches!(
+                                first,
+                                "привет"
+                                    | "здравствуй"
+                                    | "здравствуйте"
+                                    | "hi"
+                                    | "hello"
+                                    | "hey"
+                            )
+                            && (previous == "мир" || is_address(previous)))
                         || (matches!(
                             lower.as_str(),
                             "что" | "как" | "где" | "когда" | "чем" | "ты"
@@ -962,7 +1018,8 @@ impl Engine {
                             .join(" "),
                     )
                 {
-                    let mark = if is_address(previous) || previous == "мир" {
+                    let mark = if greeting_after_intro || is_address(previous) || previous == "мир"
+                    {
                         '!'
                     } else {
                         '?'
@@ -984,6 +1041,9 @@ impl Engine {
                     && out.text.trim_end().ends_with(char::is_alphabetic)
                     && (comma(previous, lower, next, index, first)
                         || cfg.level != Level::Careful
+                            && !(matches!(previous, "ты" | "вы")
+                                && lower == "что"
+                                && conversation::rhetorical(next))
                             && index >= 2
                             && !next.is_empty()
                             && matches!(
@@ -1033,12 +1093,10 @@ impl Engine {
                 previous = lower;
                 index = if *end { 0 } else { index + 1 };
             }
-            if cfg.punctuation
-                && mode.punctuate()
-                && question(out.text.rsplit('\n').next().unwrap_or(""))
-            {
+            if cfg.punctuation && mode.punctuate() && question(&out.text[line_start..]) {
                 out.text.insert(out.text.trim_end().len(), '?');
             }
+            out.text.push_str(tail);
         }
         out
     }

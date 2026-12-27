@@ -54,6 +54,7 @@ enum Event {
     Show,
     Pause,
     Learn(Vec<String>),
+    CodexCheck(desktop::Check, bool),
     Unavailable,
 }
 
@@ -230,6 +231,12 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
                 window.set_focus();
             }
             Event::Unavailable => available = false,
+            Event::CodexCheck(status, pasted) => {
+                if ready {
+                    send(serde_json::json!({"check":status,"pasted":pasted}));
+                }
+                return;
+            }
             Event::Request(Request::Author) => {
                 // This command has no URL parameter. Keep WebView navigation local.
                 let result = unsafe {
