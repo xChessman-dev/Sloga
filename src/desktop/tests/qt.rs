@@ -93,10 +93,9 @@ fn qt_compose() {
     let mut cfg = app.config();
     cfg.motion = false;
     app.set(cfg).unwrap();
-    let uia: IUIAutomation = unsafe {
-        CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
-        CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).unwrap()
-    };
+    let _com = TestCom::start();
+    let uia: IUIAutomation =
+        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).unwrap() };
     for (input, job, expected) in [
         ("привет ", Job::Boundary, "Привет "),
         ("ривет ", Job::Boundary, "Привет "),

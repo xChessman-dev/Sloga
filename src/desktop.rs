@@ -176,15 +176,18 @@ struct Field {
 }
 
 const TELEGRAM: &str = "telegram.exe";
+const CODEX: &str = "codex.exe";
 const MAX_CONTEXT: usize = 180;
 
-fn text_at_caret(before: &str, count: usize, telegram: bool) -> Option<(String, bool)> {
+fn text_at_caret(before: &str, count: usize, rich_text: bool) -> Option<(String, bool)> {
     let line = before.rsplit(['\r', '\n', '\u{2028}', '\u{2029}']).next()?;
     // Telegram represents inline emoji, stickers and some rich objects by
     // U+FFFC. Only the plain text *after* such an object is safe to replace.
-    let plain = if telegram {
+    let plain = if rich_text {
         line.rsplit(|c: char| {
-            c == '\u{fffc}' || c.len_utf16() != 1 || c == '\u{200d}' || c == '\u{fe0f}'
+            c == '\u{fffc}'
+                || c.len_utf16() != 1
+                || matches!(c, '\u{200d}' | '\u{fe0f}' | '\u{200b}' | '\u{feff}')
         })
         .next()?
     } else {
@@ -245,6 +248,16 @@ fn field(uia: &IUIAutomation, limit: usize, app: &str) -> Option<Field> {
             .ok()?
             .to_string()
             .to_lowercase();
+        if app == CODEX {
+            let role = element
+                .CurrentAriaRole()
+                .unwrap_or_default()
+                .to_string()
+                .to_ascii_lowercase();
+            if !composer(kind, &class, &id, &role) {
+                return None;
+            }
+        }
         if [
             "password",
             "addressedit",
@@ -264,7 +277,7 @@ fn field(uia: &IUIAutomation, limit: usize, app: &str) -> Option<Field> {
                 return None;
             }
         } else if kind == UIA_DocumentControlTypeId
-            && !matches!(app, "winword.exe" | "notepad.exe" | "telegram.exe")
+            && !matches!(app, "winword.exe" | "notepad.exe" | TELEGRAM | CODEX)
         {
             return None;
         }
@@ -287,10 +300,30 @@ fn field(uia: &IUIAutomation, limit: usize, app: &str) -> Option<Field> {
         {
             return None;
         }
+        // Chromium providers can move ranges across node boundaries.
+        // Cap both endpoints to this field before requesting any text.
+        let document = pattern.DocumentRange().ok()?;
         let after = caret.Clone().ok()?;
         after
             .MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, 1)
             .ok()?;
+        if after
+            .CompareEndpoints(
+                TextPatternRangeEndpoint_End,
+                &document,
+                TextPatternRangeEndpoint_End,
+            )
+            .ok()?
+            > 0
+        {
+            after
+                .MoveEndpointByRange(
+                    TextPatternRangeEndpoint_End,
+                    &document,
+                    TextPatternRangeEndpoint_End,
+                )
+                .ok()?;
+        }
         if !after
             .GetText(2)
             .ok()?
@@ -309,8 +342,25 @@ fn field(uia: &IUIAutomation, limit: usize, app: &str) -> Option<Field> {
                 -(count as i32 + 1),
             )
             .ok()?;
+        if range
+            .CompareEndpoints(
+                TextPatternRangeEndpoint_Start,
+                &document,
+                TextPatternRangeEndpoint_Start,
+            )
+            .ok()?
+            < 0
+        {
+            range
+                .MoveEndpointByRange(
+                    TextPatternRangeEndpoint_Start,
+                    &document,
+                    TextPatternRangeEndpoint_Start,
+                )
+                .ok()?;
+        }
         let before = range.GetText(384).ok()?.to_string();
-        let (text, start) = text_at_caret(&before, count, app == TELEGRAM)?;
+        let (text, start) = text_at_caret(&before, count, matches!(app, TELEGRAM | CODEX))?;
         Some(Field {
             element,
             caret,
@@ -320,12 +370,64 @@ fn field(uia: &IUIAutomation, limit: usize, app: &str) -> Option<Field> {
     }
 }
 
+// Chromium can expose an editable message composer either as an Edit or
+// as a Document. Never treat a generic document, terminal or source editor as one.
+fn composer(kind: UIA_CONTROLTYPE_ID, class: &str, id: &str, role: &str) -> bool {
+    if matches!(role, "searchbox" | "combobox")
+        || [
+            "terminal",
+            "xterm",
+            "monaco",
+            "codemirror",
+            "codeeditor",
+            "ace_text",
+            "password",
+            "search",
+            "find-input",
+        ]
+        .iter()
+        .any(|key| class.contains(key) || id.contains(key))
+    {
+        return false;
+    }
+    kind == UIA_EditControlTypeId
+        || (kind == UIA_DocumentControlTypeId
+            && (role == "textbox"
+                || [
+                    "prosemirror",
+                    "composer",
+                    "prompt-textarea",
+                    "contenteditable",
+                ]
+                .iter()
+                .any(|key| class.contains(key) || id.contains(key))))
+}
+
 fn current(hwnd: HWND, stamp: u64) -> bool {
     GENERATION.load(Ordering::Relaxed) == stamp
         && unsafe { GetForegroundWindow() == hwnd }
         && !shortcut()
         && !pressed(VK_SHIFT)
         && !pressed(VK_LBUTTON)
+}
+fn virtual_key(key: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: key,
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    }
+}
+
+fn plain_ltr(text: &str) -> bool {
+    text.chars().all(|c| {
+        c.is_ascii_graphic()
+            || matches!(c,' '|'\u{a0}'|'а'..='я'|'А'..='Я'|'ё'|'Ё'|'«'|'»'|'—'|'–'|'…'|'“'|'”'|'’')
+    })
 }
 
 fn replace(
@@ -360,6 +462,22 @@ fn replace(
     }
     let native = app == "notepad.exe";
     let mut keys = Vec::new();
+    if app == CODEX {
+        // Rich editors can defer UIA Select() until after new input. Select
+        // and type in one batch, only for verified single-unit LTR characters.
+        if !plain_ltr(&field.text) {
+            return None;
+        }
+        keys.push(virtual_key(VK_SHIFT, KEYBD_EVENT_FLAGS(0)));
+        for _ in old_tail.chars() {
+            keys.push(virtual_key(VK_LEFT, KEYEVENTF_EXTENDEDKEY));
+            keys.push(virtual_key(
+                VK_LEFT,
+                KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP,
+            ));
+        }
+        keys.push(virtual_key(VK_SHIFT, KEYEVENTF_KEYUP));
+    }
     if !native {
         for unit in new_tail.encode_utf16() {
             for flags in [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP] {
@@ -415,6 +533,14 @@ fn replace(
         }
         if native {
             notepad::commit(hwnd, stamp, &old_tail, &new_tail)?;
+        } else if app == CODEX {
+            if SendInput(&keys, size_of::<INPUT>() as i32) != keys.len() as u32 {
+                SendInput(
+                    &[virtual_key(VK_SHIFT, KEYEVENTF_KEYUP)],
+                    size_of::<INPUT>() as i32,
+                );
+                return None;
+            }
         } else {
             range.Select().ok()?;
             // Some Qt providers return success even when the editor rejected
@@ -620,7 +746,7 @@ impl Session {
         }
         // Qt can change the number of characters independently of keyboard
         // events. Re-read the end of the active draft instead of counting keys.
-        let limit = if name == TELEGRAM {
+        let limit = if matches!(name, TELEGRAM | CODEX) {
             MAX_CONTEXT
         } else {
             self.count
@@ -664,7 +790,7 @@ impl Session {
             return None;
         }
         let mode = match (job, name) {
-            (Job::Boundary, TELEGRAM) => Mode::ChatBoundary,
+            (Job::Boundary, TELEGRAM | CODEX) => Mode::ChatBoundary,
             (Job::Boundary, _) => Mode::Boundary,
             _ => Mode::Pause,
         };
@@ -696,7 +822,7 @@ impl Session {
             if GENERATION.load(Ordering::Relaxed) == self.stamp {
                 // Keep the scheduled pause for an independent read of the
                 // current draft. Do not retry the old replacement blindly.
-                if name != TELEGRAM || job != Job::Boundary {
+                if !matches!(name, TELEGRAM | CODEX) || job != Job::Boundary {
                     self.count = 0;
                 }
                 self.history.clear();

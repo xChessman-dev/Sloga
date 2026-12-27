@@ -1,11 +1,13 @@
 mod agreement;
+mod coding;
 mod model;
 mod recovery;
 mod spacing;
 use agreement::Expectation;
+pub use coding::Language;
 use model::Context;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -26,6 +28,9 @@ pub struct Settings {
     pub capitals: bool,
     pub layout: bool,
     pub code: bool,
+    pub fix_keywords: bool,
+    pub languages: BTreeSet<Language>,
+    pub stacks: BTreeMap<String, BTreeSet<Language>>,
     pub learn: bool,
     pub motion: bool,
     pub delay: u64,
@@ -44,11 +49,15 @@ impl Default for Settings {
             capitals: true,
             layout: true,
             code: true,
+            fix_keywords: true,
+            languages: coding::default_stack(),
+            stacks: BTreeMap::new(),
             learn: true,
             motion: true,
             delay: 850,
             telegram_delay: 350,
             apps: [
+                "codex.exe",
                 "telegram.exe",
                 "chrome.exe",
                 "msedge.exe",
@@ -796,9 +805,16 @@ impl Engine {
         mode: Mode,
         sentence_start: bool,
     ) -> Correction {
+        if cfg.enabled && cfg.code {
+            return self.with_code(input, cfg, mode, sentence_start);
+        }
+        self.prose(input, cfg, mode, sentence_start)
+    }
+
+    fn prose(&self, input: &str, cfg: &Settings, mode: Mode, sentence_start: bool) -> Correction {
         let mut out = Correction::default();
         for (i, line) in input.split_inclusive('\n').enumerate() {
-            if !cfg.enabled || cfg.code && protected_line(line) || line.len() > 4096 {
+            if !cfg.enabled || line.len() > 4096 {
                 out.text.push_str(line);
                 continue;
             }

@@ -29,10 +29,14 @@ pub struct App {
 
 impl App {
     pub fn new(path: Option<PathBuf>) -> Result<Self, Box<dyn std::error::Error>> {
-        let cfg = match path.as_ref() {
+        let mut cfg = match path.as_ref() {
             Some(p) if p.exists() => serde_json::from_slice(&fs::read(p)?)?,
             _ => Settings::default(),
         };
+        // Serde's struct defaults do not fill missing entries in existing maps.
+        for (exe, enabled) in Settings::default().apps {
+            cfg.apps.entry(exe).or_insert(enabled);
+        }
         Ok(Self {
             engine: Arc::new(Engine::new()),
             settings: Arc::new(RwLock::new(cfg)),
@@ -57,8 +61,11 @@ impl App {
     pub fn set(&self, mut cfg: Settings) -> std::io::Result<()> {
         cfg.delay = cfg.delay.clamp(400, 2000);
         cfg.telegram_delay = cfg.telegram_delay.clamp(200, 1500);
-        cfg.apps
-            .retain(|name, _| Settings::default().apps.contains_key(name));
+        let allowed = Settings::default().apps;
+        cfg.apps.retain(|name, _| allowed.contains_key(name));
+        cfg.stacks.retain(|title, stack| {
+            !title.trim().is_empty() && title.chars().count() <= 40 && !stack.is_empty()
+        });
         cfg.words.retain(|k, v| {
             !k.is_empty()
                 && k.len() <= 96

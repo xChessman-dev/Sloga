@@ -5,7 +5,7 @@ const icon=name=>'<svg class="ico" aria-hidden="true"><use href="#i'+name+'"/></
 const editor=$('#editor'), undoButton=$('#undo');
 let cfg, seq=0, pending, toastTimer, pauseTimer, sample=0, kept='';
 const edits=[];
-const examples=[editor.value,'Привет, мир ка кдела?','мы поехал домой','она пришл домой','я хочу написат письмо','ты работаеш','привет мир как дела','helo alex i think we can finish it tomorow','ghbdtn rfr ltkf','я сегодян поеду к максиму в москву','если будешь дома напиши','я думаю что UserController уже работает'];
+const examples=[editor.value,'провреь `retrun $user;` и напши ответ','cosnt [user, setUser] = useSatte(null);','Привет, мир ка кдела?','мы поехал домой','она пришл домой','я хочу написат письмо','ты работаеш','привет мир как дела','helo alex i think we can finish it tomorow','ghbdtn rfr ltkf','я сегодян поеду к максиму в москву','если будешь дома напиши','я думаю что UserController уже работает'];
 let demo=true;
 const levelHelp={
  careful:'Исправляет очевидные опечатки. Не меняет грамматическую форму знакомых слов.',
@@ -15,10 +15,10 @@ const levelHelp={
 const options=[
  ['spelling','Орфография','SpellCheck'],['punctuation','Пунктуация','Quote'],
  ['capitals','Заглавные буквы','CaseSensitive'],['layout','Смена раскладки','Languages'],
- ['code','Пропуск кода','CodeXml']
+ ['code','Режим кодинга','CodeXml']
 ];
 const programs=[
- ['telegram.exe','Telegram','Send'],['winword.exe','Microsoft Word','FileText'],['notepad.exe','Блокнот','NotebookPen'],
+ ['codex.exe','Codex','CodeXml','Поле сообщения'],['telegram.exe','Telegram','Send'],['winword.exe','Microsoft Word','FileText'],['notepad.exe','Блокнот','NotebookPen'],
  ['chrome.exe','Google Chrome','Globe'],['browser.exe','Яндекс Браузер','Globe'],
  ['msedge.exe','Microsoft Edge','Globe'],['firefox.exe','Mozilla Firefox','Globe'],
  ['brave.exe','Brave','Globe'],['opera.exe','Opera','Globe']
@@ -30,6 +30,10 @@ function rows(target,items,apps=false){
 }
 rows('#options',options);
 rows('#app-list',programs,true);
+rows('#code-options',[
+ ['code','Режим кодинга','CodeXml','Сохранять регистр, переменные и строки в коде.'],
+ ['fix_keywords','Исправлять ключевые слова','SpellCheck','Только явные опечатки в выбранных языках, например retrun → return.']
+]);
 rows('#settings-list',[
   ['learn','Запоминать отмены','BookMarked','После отмены замены слова добавлять его в исключения.'],
   ['motion','Анимации','Sparkles','Блики на стекле и световая волна при исправлении текста.']
@@ -57,6 +61,7 @@ function sync(){
   $('#status').textContent=cfg.enabled?'Включена':'На паузе';
   $('#apply').disabled=!cfg.enabled;
   document.body.classList.toggle('still',!cfg.motion);
+  syncCoding();
   for(const key of ['delay','telegram_delay']){
     $('#'+key).value=cfg[key];$('#'+key+'-value').textContent=cfg[key]+' мс';
   }
@@ -72,6 +77,82 @@ $$('#levels button').forEach(el=>el.onclick=()=>{
   cfg.level=el.dataset.level;
   sync();save();
 });
+const tech=[
+ ['php','PHP','#7568c8'],['html','HTML','#da562c'],['css','CSS','#426be8'],['js','JavaScript','#d29a09'],['ts','TypeScript','#2074c9'],
+ ['laravel','Laravel','#f34444'],['react','React','#009fc6'],['vue','Vue','#0aae80'],['java','Java','#d56720'],['rust','Rust','#955334']
+];
+const presets=[
+ ['Laravel + React',['php','laravel','html','css','ts','react']],
+ ['Laravel + Vue',['php','laravel','html','css','js','vue']],
+ ['React + TS',['html','css','ts','react']],
+ ['Rust + React',['rust','html','css','ts','react']]
+];
+function setStack(keys){
+  cfg.languages=[...new Set(keys)];
+  invalidate();syncCoding();save();
+}
+function activeStack(keys){
+  return keys.length===cfg.languages.length&&keys.every(key=>cfg.languages.includes(key));
+}
+function presetButton(name,keys){
+  const btn=document.createElement('button');
+  btn.type='button';btn.className='stack-btn';btn.textContent=name;
+  btn.title=tech.filter(([key])=>keys.includes(key)).map(([,label])=>label).join(', ');
+  btn.onclick=()=>setStack(keys);return btn;
+}
+const presetButtons=presets.map(([label,keys])=>{
+  const button=presetButton(label,keys);$('#presets').append(button);return button;
+});
+for(const [key,label,color] of tech){
+  const btn=document.createElement('button');
+  btn.dataset.tech=key;btn.style.setProperty('--tech',color);
+  btn.innerHTML='<i aria-hidden="true"></i>'+label+icon('Check');
+  btn.onclick=()=>setStack(cfg.languages.includes(key)?cfg.languages.filter(k=>k!==key):[...cfg.languages,key]);
+  $('#technologies').append(btn);
+}
+$('#select-all').onclick=()=>setStack(cfg.languages.length===tech.length?[]:tech.map(([key])=>key));
+$('#new-stack').onsubmit=e=>{
+  e.preventDefault();
+  const name=$('#stack-name').value.trim();
+  if(!name||!cfg.languages.length)return;
+  if(Object.hasOwn(cfg.stacks,name)||presets.some(([label])=>label===name)){toast('Набор с таким названием уже есть');return;}
+  cfg.stacks={...cfg.stacks,[name]:[...cfg.languages]};
+  e.target.reset();syncCoding();save();toast('Набор сохранён');
+};
+function syncCoding(){
+  const selected=cfg.languages;
+  $('#code-options [data-flag=fix_keywords]').disabled=!cfg.code;
+  $('#save-stack').disabled=!selected.length;
+  $('#select-all').textContent=selected.length===tech.length?'Снять все':'Выбрать все';
+  $$('[data-tech]').forEach(btn=>btn.setAttribute('aria-pressed',String(selected.includes(btn.dataset.tech))));
+  presetButtons.forEach((btn,i)=>btn.setAttribute('aria-pressed',String(activeStack(presets[i][1]))));
+  const implied=new Set();
+  const needs={laravel:['php'],react:['js','html'],ts:['js'],vue:['js','html','css']};
+  for(const key of selected)for(const base of needs[key]||[])if(!selected.includes(base))implied.add(base);
+  const included=tech.filter(([key])=>implied.has(key)).map(([,label])=>label).join(', ');
+  $('#stack-note').textContent=!cfg.code?'Режим выключен. Выбор языков сохранится.':
+    !cfg.fix_keywords?'Код защищён от обычной автокоррекции. Правка ключевых слов выключена.':
+    !selected.length?'Выберите один или несколько языков для правки ключевых слов.':
+    included?'В выбранный набор также входят правила '+included+'.':'Можно выбрать несколько языков и сохранить сочетание под своим названием.';
+  const saved=$('#saved-stacks');
+  saved.replaceChildren();saved.hidden=!Object.keys(cfg.stacks).length;
+  for(const [name,keys] of Object.entries(cfg.stacks)){
+    const row=document.createElement('div');row.className='saved-stack';
+    const btn=presetButton(name,keys);btn.setAttribute('aria-pressed',String(activeStack(keys)));
+    const remove=document.createElement('button');remove.className='icon-btn';
+    remove.title='Удалить набор';remove.setAttribute('aria-label','Удалить набор '+name);
+    remove.innerHTML=icon('Trash2');
+    remove.onclick=()=>{
+      if(!remove.dataset.confirm){
+        remove.dataset.confirm='yes';remove.textContent='Удалить?';remove.classList.add('confirm');
+        setTimeout(()=>{delete remove.dataset.confirm;remove.classList.remove('confirm');remove.innerHTML=icon('Trash2');},3500);
+        return;
+      }
+      delete cfg.stacks[name];syncCoding();save();toast('Набор удалён');
+    };
+    row.append(btn,remove);saved.append(row);
+  }
+}
 $$('.switch').forEach(el=>el.onclick=()=>{
   if(!cfg)return;
   const obj=el.dataset.exe?cfg.apps:cfg,k=el.dataset.exe||el.dataset.flag;

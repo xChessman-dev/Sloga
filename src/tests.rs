@@ -356,6 +356,31 @@ fn older_settings_keep_user_preferences() {
     assert!(cfg.words.contains_key("првет"));
 }
 #[test]
+fn upgrade_preserves_app_overrides_and_stacks() {
+    use crate::App;
+    let path = std::env::temp_dir().join(format!("sloga-{}-upgrade-test.json", std::process::id()));
+    assert!(!path.exists());
+    std::fs::write(
+        &path,
+        r#"{"level":"maximum","apps":{"telegram.exe":false},"words":{"кст":""}}"#,
+    )
+    .unwrap();
+    let app = App::new(Some(path.clone())).unwrap();
+    let mut cfg = app.config();
+    assert!(cfg.apps["codex.exe"]);
+    assert!(!cfg.apps["telegram.exe"]);
+    assert_eq!(cfg.level, Level::Maximum);
+    assert!(cfg.words.contains_key("кст"));
+    cfg.apps.insert("codex.exe".into(), false);
+    cfg.languages = [Language::Rust, Language::Java, Language::Vue].into();
+    cfg.stacks
+        .insert("Мой проект".into(), cfg.languages.clone());
+    app.set(cfg.clone()).unwrap();
+    assert_eq!(App::new(Some(path.clone())).unwrap().config(), cfg);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn protected() {
     for raw in [
         "let x = helo();",

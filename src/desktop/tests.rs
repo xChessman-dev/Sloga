@@ -1,6 +1,51 @@
 use super::*;
 mod qt;
 
+// Each fixture owns its UIA apartment. Release its proxies before starting
+// the next provider, even if a test assertion unwinds.
+struct TestCom;
+impl TestCom {
+    fn start() -> Self {
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+        }
+        Self
+    }
+}
+impl Drop for TestCom {
+    fn drop(&mut self) {
+        unsafe {
+            CoUninitialize();
+        }
+    }
+}
+
+#[test]
+fn codex_message_field_only() {
+    assert!(composer(UIA_EditControlTypeId, "", "", "textbox"));
+    assert!(composer(
+        UIA_DocumentControlTypeId,
+        "tiptap prosemirror",
+        "",
+        ""
+    ));
+    assert!(!composer(UIA_DocumentControlTypeId, "", "", "document"));
+    for protected in [
+        "xterm-helper-textarea",
+        "terminal",
+        "monaco-editor",
+        "codemirror",
+        "search",
+        "password",
+    ] {
+        assert!(!composer(UIA_EditControlTypeId, protected, "", "textbox"));
+    }
+    assert_eq!(
+        text_at_caret("older text\n\u{fffc}привет", 180, true),
+        Some(("привет".into(), true))
+    );
+}
+
 #[test]
 fn refuse_lost_words_and_inserted_spaces() {
     assert!(!preserves_words("привет мир как дела", "Привет,          "));
@@ -33,7 +78,7 @@ fn notepad_roundtrip() {
     );
     assert_eq!(result.text, expected);
     unsafe {
-        CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+        let _com = TestCom::start();
         let uia: IUIAutomation =
             CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).unwrap();
         let hwnd = GetForegroundWindow();
@@ -205,12 +250,14 @@ fn webview_edit_and_undo() {
         r#"<!doctype html><meta charset="utf-8"><textarea id="testSloga" style="width:440px;font:22px Segoe UI" autofocus>превет </textarea>
         <input type="password" id="secure" value="dummy">
         <div id="chatSloga" contenteditable="true" role="textbox">я думаю что всё получится</div>
+        <div id="composeSloga" class="tiptap ProseMirror" contenteditable="true" role="textbox" aria-multiline="true"><p>превет саша</p></div>
+        <div id="techSloga" class="ProseMirror" contenteditable="true" role="textbox" style="white-space:pre-wrap"><p>const x = useSatte(false); </p></div>
         <script>testSloga.focus();testSloga.setSelectionRange(7,7)</script>"#
     ).build(&win).unwrap();
     win.set_focus();
     web.focus().unwrap();
     let join = std::thread::spawn(move || unsafe {
-        CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+        let _com = TestCom::start();
         let uia: IUIAutomation =
             CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).unwrap();
         let hwnd = HWND(hwnd as _);
@@ -243,6 +290,7 @@ fn webview_edit_and_undo() {
         proxy.send_event(1).unwrap();
         wait("secure");
         assert!(field(&uia, 7, "chrome.exe").is_none());
+        assert!(field(&uia, 7, CODEX).is_none());
         proxy.send_event(3).unwrap();
         wait("chatSloga");
         let chat = field(&uia, 50, "chrome.exe").expect("contenteditable caret");
@@ -258,9 +306,58 @@ fn webview_edit_and_undo() {
                 .replace('\u{a0}', " "),
             corrected
         );
+        proxy.send_event(4).unwrap();
+        wait("composeSloga");
+        let app = App::new(None).unwrap();
+        let mut cfg = app.config();
+        cfg.motion = false;
+        app.set(cfg).unwrap();
+        let mut session = Session {
+            hwnd: hwnd.0 as isize,
+            count: 1,
+            ..Default::default()
+        };
+        let result = session.apply_in(&app, &uia, Job::Pause, CODEX, |_| {});
+        result.expect("Prompt correction");
+        assert_eq!(
+            field(&uia, 180, CODEX).unwrap().text.replace('\u{a0}', " "),
+            "Привет, Саша"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+        wait("composeSloga");
+        session
+            .apply_in(&app, &uia, Job::Undo, CODEX, |_| {})
+            .expect("Prompt undo");
+        assert_eq!(
+            field(&uia, 180, CODEX).unwrap().text.replace('\u{a0}', " "),
+            "превет саша"
+        );
+        proxy.send_event(5).unwrap();
+        wait("techSloga");
+        session = Session {
+            hwnd: hwnd.0 as isize,
+            count: 1,
+            ..Default::default()
+        };
+        session
+            .apply_in(&app, &uia, Job::Boundary, CODEX, |_| {})
+            .expect("Keyword in a rich composer");
+        assert_eq!(
+            field(&uia, 180, CODEX).unwrap().text.replace('\u{a0}', " "),
+            "const x = useState(false); "
+        );
+        let mut cfg = app.config();
+        cfg.apps.insert(CODEX.to_owned(), false);
+        app.set(cfg).unwrap();
+        assert!(
+            session
+                .apply_in(&app, &uia, Job::Undo, CODEX, |_| {})
+                .is_none()
+        );
         proxy.send_event(2).unwrap();
     });
-    let end = Instant::now() + Duration::from_secs(14);
+    let end = Instant::now() + Duration::from_secs(25);
+    let mut timed_out = false;
     events.run_return(|event, _, flow| {
         *flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(150));
         if let WindowEvent::UserEvent(1) = event {
@@ -269,10 +366,17 @@ fn webview_edit_and_undo() {
         if let WindowEvent::UserEvent(3)=event{
             web.evaluate_script("chatSloga.focus();getSelection().selectAllChildren(chatSloga);getSelection().collapseToEnd()").unwrap();
         }
-        if matches!(event, WindowEvent::UserEvent(2)) || join.is_finished() || Instant::now() > end
-        {
+        if let WindowEvent::UserEvent(4)=event{
+            web.evaluate_script("composeSloga.focus();getSelection().selectAllChildren(composeSloga.firstChild);getSelection().collapseToEnd()").unwrap();
+        }
+        if let WindowEvent::UserEvent(5)=event{
+            web.evaluate_script("techSloga.focus();getSelection().selectAllChildren(techSloga.firstChild);getSelection().collapseToEnd()").unwrap();
+        }
+        timed_out=Instant::now()>end;
+        if join.is_finished() || timed_out {
             *flow = ControlFlow::Exit;
         }
     });
+    assert!(!timed_out, "WebView2 test timed out");
     join.join().unwrap();
 }

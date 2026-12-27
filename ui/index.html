@@ -18,6 +18,7 @@
   <button data-page="home" data-i="LayoutGrid" aria-current="page">Обзор</button>
   <button data-page="words" data-i="BookOpen">Мой словарь</button>
   <button data-page="apps" data-i="AppWindow">Приложения</button>
+  <button data-page="coding" data-i="CodeXml">Кодинг</button>
   <button data-page="settings" data-i="Settings2">Настройки</button>
  </nav>
  <div class="aside-foot">
@@ -78,6 +79,20 @@
    <div id="app-list"></div>
   </article>
  </section>
+ <section class="view" id="coding" hidden>
+  <article class="glass panel coding-flags" id="code-options"></article>
+  <article class="glass panel stacks">
+   <div class="list-title"><h2>Языки и фреймворки</h2><button class="link" id="select-all">Выбрать все</button></div>
+   <div id="presets" role="group" aria-label="Готовые наборы"></div>
+   <div id="technologies" role="group" aria-label="Выбор языков и фреймворков"></div>
+   <p id="stack-note" role="status"></p>
+   <form id="new-stack">
+    <input required maxlength="40" id="stack-name" placeholder="Название своего набора" aria-label="Название набора" spellcheck="false">
+    <button class="primary" data-i="Plus" id="save-stack">Сохранить набор</button>
+   </form>
+   <div id="saved-stacks" role="group" aria-label="Мои наборы" hidden></div>
+  </article>
+ </section>
  <section class="view" id="settings" hidden>
   <article class="glass panel levels">
    <h2 id="level-title">Режим исправлений</h2>
@@ -98,7 +113,7 @@
    <div id="settings-list"></div>
    <div class="note"><b>Shift + Shift</b> отменяет последнюю правку. Нажмите Shift дважды подряд, не удерживая другие клавиши.</div>
   </article>
-  <article class="glass panel about"><div class="list-title"><h2>Sloga <small>0.3.1</small></h2><button id="exit" class="quiet" data-i="Power">Выйти из Sloga</button></div>
+  <article class="glass panel about"><div class="list-title"><h2>Sloga <small>0.4.0</small></h2><button id="exit" class="quiet" data-i="Power">Выйти из Sloga</button></div>
    <p>Словари и нейросети работают на компьютере без интернета. Sloga сохраняет настройки и личный словарь. Тексты сообщений на диск не записываются.</p>
    <details><summary>Словари и лицензии</summary>
    <p>Отфильтрованные списки RU и EN из wordfreq 3.1.1, Robyn Speer, https://github.com/rspeer/wordfreq/. Производные данные распространяются на условиях CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/. Источники включают Wikipedia, Google Books Ngrams, Leeds Internet Corpus, ParaCrawl, OPUS OpenSubtitles 2018 (OpenSubtitles.org) и свободно доступные данные SUBTLEX, Marc Brysbaert и соавторы.</p>
