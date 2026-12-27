@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="sky" width="1590" height="1080" viewBox="0 0 1060 720" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<defs>
+ <linearGradient id="day" x1="0" x2="1" y2=".3"><stop stop-color="#b6eaff"/><stop offset=".46" stop-color="#ccdcff"/><stop offset="1" stop-color="#f8d5ff"/></linearGradient>
+ <radialGradient id="skyLight" cx=".2" cy=".03" r=".78"><stop stop-color="#f8ffff"/><stop offset="1" stop-color="#effaff" stop-opacity="0"/></radialGradient>
+ <linearGradient id="ridge" x1=".1" y1=".9" x2=".95" y2="0"><stop stop-color="#6eccff"/><stop offset=".44" stop-color="#537df7"/><stop offset=".72" stop-color="#a1a1ff"/><stop offset="1" stop-color="#fff5ff"/></linearGradient>
+ <linearGradient id="horizon" x1=".32" y1=".08" x2=".75" y2=".95"><stop stop-color="#c5eaff"/><stop offset=".3" stop-color="#839fff"/><stop offset=".66" stop-color="#ba96f9"/><stop offset="1" stop-color="#ffd9f6"/></linearGradient>
+ <linearGradient id="fold" x1=".25" y1=".86" x2=".66" y2=".11"><stop stop-color="#5a89ff"/><stop offset=".36" stop-color="#95edff"/><stop offset=".66" stop-color="#d8fbff"/><stop offset="1" stop-color="#f8efff" stop-opacity=".35"/></linearGradient>
+ <linearGradient id="flare" x1=".1" y1="0" x2=".8" y2="1"><stop stop-color="white"/><stop offset=".24" stop-color="#caf7ff" stop-opacity=".66"/><stop offset="1" stop-color="#b1caff" stop-opacity=".08"/></linearGradient>
+ <linearGradient id="silk" x1=".18" y1=".4" x2=".65" y2=".6"><stop stop-color="#b1f5ff"/><stop offset=".58" stop-color="#6b8bf5"/><stop offset="1" stop-color="#dbbfff"/></linearGradient>
+ <filter id="skyHaze"><feGaussianBlur stdDeviation="26"/></filter>
+</defs>
+<path fill="url(#day)" d="M0 0h1060v720H0z"/><path fill="url(#skyLight)" d="M0 0h1060v720H0z"/>
+<ellipse cx="1061" cy="37" rx="206" ry="115" fill="#ffefdf" opacity=".8" filter="url(#skyHaze)"/>
+<path fill="url(#ridge)" d="M-65 346C117 554 279 449 457 285C644 113 738 301 1078 38V800H-65Z"/>
+<path fill="url(#horizon)" d="M-45 366C322 777 339 209 664 255C855 281 939 184 1120 21V820H-45Z"/>
+<path fill="url(#flare)" d="M-40 375C311 751 363 191 694 251C822 274 955 112 1087 43C931 186 893 331 684 301C348 260 271 797-40 450Z"/>
+<path fill="url(#fold)" d="M-70 125C166 96 186 319 405 415C588 495 752 412 819 360C625 625 111 764-70 367Z"/>
+<path fill="url(#flare)" d="M-60 125C218 100 179 355 493 444C270 445 129 118-60 218Z"/>
+<path fill="url(#silk)" d="M-9 353C234 601 374 505 587 483C892 449 899 733 1100 549V782H-9Z"/>
+<path fill="url(#fold)" d="M-100 502C204 687 326 427 578 508S822 672 1130 370V780H-100Z"/>
+<path d="M-25 537C230 664 348 431 584 508S830 640 1110 389" fill="none" stroke="#fcffff" stroke-width="2" opacity=".52"/>
+<path fill="url(#horizon)" d="M380 746Q581 614 798 605C920 600 951 498 1091 465V740Z"/>
+<path fill="url(#flare)" d="M221 730C470 589 584 697 797 605S964 457 1114 454C789 614 1081 734 510 760Z"/>
+</svg>

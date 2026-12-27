@@ -455,8 +455,9 @@ fn question(line: &str) -> bool {
     if clause != tail && !greeting && !is_address(tail.split(',').next().unwrap_or("")) {
         return false;
     }
+    let simplified = clause.split_whitespace().collect::<Vec<_>>().join(" ");
     matches!(
-        clause,
+        simplified.as_str(),
         "как дела"
             | "как ты"
             | "как у тебя дела"
@@ -718,6 +719,44 @@ impl Engine {
                     first = lower.as_str();
                 }
                 let next = items.get(j + 1).map(|p| p.1.as_str()).unwrap_or_default();
+                // A greeting followed by a separate direct question gets its own sentence.
+                // Keep spacing and any punctuation the writer has already supplied.
+                if mode != Mode::Boundary
+                    && cfg.punctuation
+                    && index == 2
+                    && matches!(
+                        first,
+                        "привет"
+                            | "здравствуй"
+                            | "здравствуйте"
+                            | "hi"
+                            | "hello"
+                            | "hey"
+                    )
+                    && (previous == "мир" || is_address(previous))
+                    && !line.trim_end().ends_with('!')
+                    && out.text.trim_end().ends_with(char::is_alphabetic)
+                    && !items[j..]
+                        .iter()
+                        .any(|p| p.0.contains([',', ';', '!', '.']))
+                    && question(
+                        &items[j..]
+                            .iter()
+                            .map(|p| p.1.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                    )
+                {
+                    out.text.insert(out.text.trim_end().len(), '!');
+                    first = lower;
+                    index = 0;
+                    if cfg.capitals {
+                        out.text.push_str(&upper_first(part));
+                        previous = lower;
+                        index = 1;
+                        continue;
+                    }
+                }
                 if mode != Mode::Boundary
                     && cfg.punctuation
                     && index > 0
@@ -733,10 +772,9 @@ impl Engine {
             }
             if cfg.punctuation
                 && mode != Mode::Boundary
-                && !line.ends_with(char::is_whitespace)
                 && question(out.text.rsplit('\n').next().unwrap_or(""))
             {
-                out.text.push('?');
+                out.text.insert(out.text.trim_end().len(), '?');
             }
         }
         out.learn = out.learn.filter(|k| !k.is_empty());

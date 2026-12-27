@@ -75,7 +75,7 @@ fn main() {
 fn launch() -> Result<(), Box<dyn std::error::Error>> {
     let preview = std::env::args().any(|a| a == "--preview");
     if !preview
-        && let Ok(hwnd) = unsafe { FindWindowW(None, w!("Sloga · Автокоррекция")) }
+        && let Ok(hwnd) = unsafe { FindWindowW(None, w!("Sloga — Автокоррекция")) }
     {
         unsafe {
             let _ = ShowWindow(hwnd, SW_RESTORE);
@@ -94,9 +94,9 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
     let rgba = include_bytes!("../assets/icon.rgba");
     let window = WindowBuilder::new()
         .with_title(if preview {
-            "Sloga · Проверка"
+            "Sloga — Проверка"
         } else {
-            "Sloga · Автокоррекция"
+            "Sloga — Автокоррекция"
         })
         .with_decorations(false)
         .with_undecorated_shadow(true)
@@ -154,6 +154,8 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
     let proxy = event_loop.create_proxy();
     let mut context = WebContext::new(Some(dir.join("WebView")));
     let html = include_str!("../ui/index.html")
+        .replace("<!--SKY-->", include_str!("../ui/sky.svg"))
+        .replace("/*GLASS*/", include_str!("../ui/glass.js"))
         .replace("<!--ICONS-->", include_str!("../ui/icons.svg"))
         .replace("<!--LICENSE-->", include_str!("../assets/Lucide-LICENSE"))
         .replace("/*STYLE*/", include_str!("../ui/style.css"))
@@ -269,9 +271,9 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
             "Включить"
         });
         let _ = tray.set_tooltip(Some(if app.enabled() && available {
-            "Sloga · Работает"
+            "Sloga — Работает"
         } else {
-            "Sloga · Пауза"
+            "Sloga — Пауза"
         }));
         if ready {
             send(serde_json::json!({"cfg":app.config(),"available":available,"failed":failed}));

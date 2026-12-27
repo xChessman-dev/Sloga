@@ -1,4 +1,105 @@
 use super::*;
+
+#[test]
+fn refuse_lost_words_and_inserted_spaces() {
+    assert!(!preserves_words("привет мир как дела", "Привет,          "));
+    assert!(!preserves_words("привет мир как дела", "Привет, мир! Как?"));
+    assert!(!preserves_words("привет мир", "Привет,   мир"));
+    assert!(preserves_words(
+        "привет  мир как дела ",
+        "Привет,  мир! Как дела? "
+    ));
+    assert!(preserves_words("потомучто", "потому что"));
+}
+
+// Manual opt-in integration case. Only the single disposable Notepad document
+// named by the test and containing exactly our fixture is ever eligible.
+#[test]
+#[ignore = "requires SLOGA_TEST_FILE with the test fixture focused in Notepad"]
+fn notepad_roundtrip() {
+    let Ok(file) = std::env::var("SLOGA_TEST_FILE") else {
+        return;
+    };
+    assert!(file.starts_with("Sloga-QA-") && file.ends_with(".txt"));
+    let input = "привет мир как дела";
+    let expected = "Привет, мир! Как дела?";
+    let engine = crate::engine::Engine::new();
+    let result = engine.correct(
+        input,
+        &crate::engine::Settings::default(),
+        Mode::Pause,
+        true,
+    );
+    assert_eq!(result.text, expected);
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+        let uia: IUIAutomation =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).unwrap();
+        let hwnd = GetForegroundWindow();
+        assert_eq!(
+            process_name(hwnd).as_deref(),
+            Some("notepad.exe"),
+            "Notepad is not active"
+        );
+        let mut title = [0u16; 300];
+        let n = GetWindowTextW(hwnd, &mut title);
+        assert!(
+            String::from_utf16_lossy(&title[..n as usize]).contains(file.trim_end_matches(".txt")),
+            "Not the test document"
+        );
+        let ctrl = uia.GetFocusedElement().unwrap();
+        let pattern = ctrl
+            .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+            .unwrap();
+        assert!(!ctrl.CurrentIsPassword().unwrap().as_bool());
+        let matches = |value: &str| {
+            pattern
+                .DocumentRange()
+                .unwrap()
+                .GetText(80)
+                .unwrap()
+                .to_string()
+                .trim_end_matches(['\r', '\n'])
+                == value
+        };
+        assert!(matches(input), "Test document or contents changed");
+        let before = field(&uia, 180, "notepad.exe").expect("Expected caret at end of test line");
+        assert!(before.text == input);
+        assert!(replace(&uia, hwnd, 1, &before, expected, "notepad.exe").is_none());
+        assert!(
+            matches(input),
+            "A stale request should never touch the document"
+        );
+        let capitalized = "Привет мир как дела";
+        let leading =
+            replace(&uia, hwnd, 0, &before, capitalized, "notepad.exe").expect("First word");
+        let after =
+            replace(&uia, hwnd, 0, &leading, expected, "notepad.exe").expect("Replace failed");
+        assert!(matches(expected));
+        wave::show(hwnd, 0, &after, capitalized, false);
+        std::thread::sleep(Duration::from_millis(480));
+        assert!(matches(expected));
+        let restored = replace(&uia, hwnd, 0, &after, input, "notepad.exe").expect("Undo failed");
+        assert!(matches(input));
+        wave::show(hwnd, 0, &restored, expected, true);
+        std::thread::sleep(Duration::from_millis(420));
+        assert!(matches(input));
+        let frames = wave::FRAMES.load(Ordering::Relaxed);
+        eprintln!("Notepad overlay: {frames} frames in motion");
+        let mut enabled = 1i32;
+        if SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut enabled).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+        .is_ok()
+            && enabled != 0
+        {
+            assert!(frames > 1, "No visible light sweep");
+        }
+    }
+}
 use tao::{
     event::Event as WindowEvent,
     event_loop::{ControlFlow, EventLoopBuilder},
@@ -75,7 +176,7 @@ fn webview_edit_and_undo() {
         .with_any_thread(true)
         .build();
     let win = WindowBuilder::new()
-        .with_title("Sloga · тест поля Windows")
+        .with_title("Sloga — тест поля Windows")
         .with_inner_size(tao::dpi::LogicalSize::new(500, 180))
         .build(&events)
         .unwrap();
@@ -113,12 +214,12 @@ fn webview_edit_and_undo() {
         wait("testSloga");
         let before = field(&uia, 7, "chrome.exe").expect("UIA caret");
         assert_eq!(before.text, "превет ");
-        replace(&uia, hwnd, 0, &before, "Привет ").expect("replace in test window");
+        replace(&uia, hwnd, 0, &before, "Привет ", "chrome.exe").expect("replace in test window");
         std::thread::sleep(Duration::from_millis(200));
         wait("testSloga");
         let after = field(&uia, 7, "chrome.exe").expect("UIA caret after replacement");
         assert_eq!(after.text, "Привет ");
-        replace(&uia, hwnd, 0, &after, &before.text).expect("undo");
+        replace(&uia, hwnd, 0, &after, &before.text, "chrome.exe").expect("undo");
         std::thread::sleep(Duration::from_millis(200));
         wait("testSloga");
         assert_eq!(field(&uia, 7, "chrome.exe").unwrap().text, before.text);
@@ -130,7 +231,7 @@ fn webview_edit_and_undo() {
         let chat = field(&uia, 50, "chrome.exe").expect("contenteditable caret");
         assert_eq!(chat.text, "я думаю что всё получится");
         let corrected = "Я думаю, что всё получится";
-        replace(&uia, hwnd, 0, &chat, corrected).expect("chat replacement");
+        replace(&uia, hwnd, 0, &chat, corrected, "chrome.exe").expect("chat replacement");
         std::thread::sleep(Duration::from_millis(200));
         wait("chatSloga");
         assert_eq!(

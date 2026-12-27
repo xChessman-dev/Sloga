@@ -5,7 +5,7 @@ const icon=name=>'<svg class="ico" aria-hidden="true"><use href="#i'+name+'"/></
 const editor=$('#editor'), undoButton=$('#undo');
 let cfg, seq=0, pending, toastTimer, pauseTimer, sample=0, kept='';
 const edits=[];
-const examples=[editor.value,'helo alex i think we can finish it tomorow','ghbdtn rfr ltkf','я сегодян поеду к максиму в москву','если будешь дома напиши','я думаю что UserController уже работает'];
+const examples=[editor.value,'привет мир как дела','helo alex i think we can finish it tomorow','ghbdtn rfr ltkf','я сегодян поеду к максиму в москву','если будешь дома напиши','я думаю что UserController уже работает'];
 const options=[
  ['spelling','Орфография','SpellCheck'],['punctuation','Пунктуация','Quote'],
  ['capitals','Заглавные буквы','CaseSensitive'],['layout','Смена раскладки','Languages'],
@@ -26,7 +26,7 @@ rows('#options',options);
 rows('#app-list',programs,true);
 rows('#settings-list',[
   ['learn','Запоминать отмены','BookMarked','После отмены замены слова добавлять его в исключения.'],
-  ['motion','Анимации','Sparkles','Плавные переходы и движение клавиш.']
+  ['motion','Анимации','Sparkles','Блики на стекле и световая волна при исправлении текста.']
 ]);
 $$('[data-i]').forEach(el=>el.insertAdjacentHTML('afterbegin',icon(el.dataset.i)));
 function toast(text){
@@ -79,7 +79,7 @@ function renderWords(){
  const query=$('#query').value.toLowerCase(),entries=$('#entries');
  const all=Object.entries(cfg.words).sort(([a],[b])=>a.localeCompare(b,'ru'));
  const matches=all.filter(([k,v])=>k.includes(query)||v.toLowerCase().includes(query));
- $('#word-count').textContent='Словарь · '+all.length;
+ $('#word-count').textContent='Словарь ('+all.length+')';
  entries.replaceChildren();
  if(!matches.length){
    const empty=document.createElement('div');empty.className='empty';
@@ -103,7 +103,65 @@ $('#add-word').onsubmit=e=>{
   cfg.words[key]=value;
   save();e.target.reset();$('#query').value='';renderWords();toast('Слово сохранено');
 };
+let sweeping=[];
+function stopLight(){
+ for(const animation of sweeping)animation.cancel();
+ sweeping=[];
+ document.querySelectorAll('.sweep,.prior-text').forEach(el=>el.remove());
+}
+function sweep(oldValue,newValue,reverse=false){
+ stopLight();
+ if(!cfg.motion || matchMedia('(prefers-reduced-motion: reduce)').matches || !editor.clientWidth)return;
+ let pos=0;
+ while(pos<oldValue.length && pos<newValue.length && oldValue[pos]===newValue[pos])pos++;
+ while(pos && !/\s/.test(newValue[pos-1]))pos--;
+ const ms=/\s/.test(newValue.slice(pos).trim())?350:150;
+ const paper=editor.parentElement, cs=getComputedStyle(editor);
+ // Mirror the textarea's line wrapping, then illuminate only the visible text.
+ const mirror=document.createElement('div');
+ mirror.className='text-copy';
+ Object.assign(mirror.style,{font:cs.font,lineHeight:cs.lineHeight,letterSpacing:cs.letterSpacing,padding:cs.padding,width:editor.clientWidth+'px'});
+ mirror.textContent=newValue;
+ if(!mirror.firstChild)return;
+ document.body.append(mirror);
+ const range=new Range();
+ range.setStart(mirror.firstChild,pos);
+ range.setEnd(mirror.firstChild,newValue.length);
+ const rects=[...range.getClientRects()];
+ mirror.remove();
+ const x=editor.offsetLeft,y=editor.offsetTop-editor.scrollTop;
+ for(const rect of rects){
+   if(rect.width<1 || rect.top+y<editor.offsetTop || rect.bottom+y>editor.offsetTop+editor.clientHeight)continue;
+   const stripe=document.createElement('span');
+   stripe.className='sweep';
+   Object.assign(stripe.style,{left:(x+rect.left-3)+'px',top:(y+rect.top-2)+'px',width:(rect.width+6)+'px',height:(rect.height+5)+'px'});
+   const band=document.createElement('i');stripe.append(band);paper.append(stripe);
+   const tween=band.animate([{transform:'translateX(-104%)'},{transform:'translateX(130%)'}],
+    {duration:ms,direction:reverse?'reverse':'normal',easing:'ease-in-out'});
+   sweeping.push(tween);tween.onfinish=()=>stripe.remove();
+ }
+ // The field already contains the result. A visual copy reveals the new text
+ // without delaying typing, replaying keys, or changing the active selection.
+ if(!rects.length || editor.scrollTop)return;
+ const copy=document.createElement('div');
+ copy.className='prior-text';copy.setAttribute('aria-hidden','true');
+ copy.textContent=oldValue;
+ Object.assign(copy.style,{position:'absolute',pointerEvents:'none',whiteSpace:'pre-wrap',overflowWrap:'break-word',overflow:'hidden',
+   left:x+'px',top:y+'px',height:editor.clientHeight+'px',width:editor.clientWidth+'px',padding:cs.padding,font:cs.font,
+   fontSize:cs.fontSize,lineHeight:cs.lineHeight,letterSpacing:cs.letterSpacing,color:cs.color});
+ paper.append(copy);
+ const left=Math.max(0,Math.min(...rects.map(r=>r.left))-3);
+ const right=Math.max(0,editor.clientWidth-Math.max(...rects.map(r=>r.right))-3);
+ const opts={duration:ms,easing:'ease-in-out'};
+ const reveal=editor.animate([{clipPath:'inset(0 '+(reverse?0:(editor.clientWidth-left))+'px 0 '+(reverse?(editor.clientWidth-right):0)+'px)'},{clipPath:'inset(0 0 0 0)'}],opts);
+ const hide=copy.animate([{clipPath:'inset(0 '+(reverse?right:0)+'px 0 '+(reverse?0:left)+'px)'},{clipPath:reverse?'inset(0 100% 0 0)':'inset(0 0 0 100%)'}],opts);
+ hide.onfinish=()=>copy.remove();
+ sweeping.push(reveal,hide);
+}
+editor.addEventListener('pointerdown',stopLight);
+editor.addEventListener('scroll',stopLight);
 function invalidate(){
+ stopLight();
   clearTimeout(pauseTimer);seq++;pending=null;
 }
 function resetEditor(value,label){
@@ -121,7 +179,9 @@ function undo(){
  const previous=edits.pop();
  if(!previous)return;
  if(editor.value.startsWith(previous.text)){
+   const oldValue=editor.value;
    editor.value=previous.original+editor.value.slice(previous.text.length);
+   sweep(oldValue,editor.value,true);
    kept=editor.value;
    if(previous.learn && cfg.learn){send('learn',{word:previous.learn});toast('Слово добавлено в исключения')}
    $('#result').textContent='Отменено';
@@ -166,6 +226,7 @@ window.receive=msg=>{
  }
  if(!pending||msg.id!==pending.id||editor.value!==pending.original)return;
  const {learn}=msg.result,{original,mode,prefix}=pending,text=prefix+msg.result.text;pending=null;
+ if(mode!=='all' && (editor.selectionStart!==original.length||editor.selectionEnd!==original.length))return;
  if(text===original){
    if(mode==='all')$('#result').textContent='Нет правок';
    return;
@@ -176,7 +237,6 @@ window.receive=msg=>{
  editor.setSelectionRange(text.length,text.length);
  undoButton.disabled=false;
  $('#result').textContent='Исправлено';
- if(cfg.motion&&!matchMedia('(prefers-reduced-motion: reduce)').matches)
-  $('.paper').animate([{backgroundColor:'#c4f4ec'},{backgroundColor:'#ffffffa8'}],{duration:570,easing:'ease-out'});
+ sweep(original,text);
 };
 send('ready');

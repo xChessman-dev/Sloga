@@ -1,7 +1,9 @@
 //! Windows adapter. Key notifications convey timing and boundaries only.
 //! Actual words come exclusively from a checked, focused UI Automation range.
+mod notepad;
 #[cfg(test)]
 mod tests;
+mod wave;
 use crate::{App, Event, engine::Mode};
 use std::sync::{
     OnceLock,
@@ -305,7 +307,17 @@ fn current(hwnd: HWND, stamp: u64) -> bool {
         && !pressed(VK_LBUTTON)
 }
 
-fn replace(uia: &IUIAutomation, hwnd: HWND, stamp: u64, field: &Field, new: &str) -> Option<()> {
+fn replace(
+    uia: &IUIAutomation,
+    hwnd: HWND,
+    stamp: u64,
+    field: &Field,
+    new: &str,
+    app: &str,
+) -> Option<Field> {
+    if new.chars().count() > 180 || new.trim().is_empty() || field.text == new {
+        return None;
+    }
     let common = field
         .text
         .chars()
@@ -325,19 +337,22 @@ fn replace(uia: &IUIAutomation, hwnd: HWND, stamp: u64, field: &Field, new: &str
     if old_tail.is_empty() || new_tail.is_empty() || new_tail.chars().any(char::is_control) {
         return None;
     }
+    let native = app == "notepad.exe";
     let mut keys = Vec::new();
-    for unit in new_tail.encode_utf16() {
-        for flags in [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP] {
-            keys.push(INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wScan: unit,
-                        dwFlags: flags,
-                        ..Default::default()
+    if !native {
+        for unit in new_tail.encode_utf16() {
+            for flags in [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP] {
+                keys.push(INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wScan: unit,
+                            dwFlags: flags,
+                            ..Default::default()
+                        },
                     },
-                },
-            });
+                });
+            }
         }
     }
     unsafe {
@@ -359,16 +374,68 @@ fn replace(uia: &IUIAutomation, hwnd: HWND, stamp: u64, field: &Field, new: &str
         {
             return None;
         }
-        range.Select().ok()?;
+        // Verify that the live caret is still at the original position, even for
+        // cursor changes without key events (autocomplete, IME or programmatic edits).
+        let pattern = field
+            .element
+            .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+            .ok()?;
+        let live = pattern.GetSelection().ok()?;
+        if live.Length().ok()? != 1
+            || !live
+                .GetElement(0)
+                .ok()?
+                .Compare(&field.caret)
+                .ok()?
+                .as_bool()
+            || !current(hwnd, stamp)
+        {
+            return None;
+        }
+        if native {
+            notepad::commit(hwnd, stamp, &old_tail, &new_tail)?;
+        } else {
+            range.Select().ok()?;
+            if !current(hwnd, stamp)
+                || SendInput(&keys, size_of::<INPUT>() as i32) != keys.len() as u32
+            {
+                if GetForegroundWindow() == hwnd
+                    && pattern
+                        .GetSelection()
+                        .ok()?
+                        .GetElement(0)
+                        .ok()?
+                        .Compare(&range)
+                        .ok()?
+                        .as_bool()
+                {
+                    let _ = field.caret.Select();
+                }
+                return None;
+            }
+        }
+    }
+    // Providers may publish their new selection asynchronously. Retry only the
+    // read, never the destructive edit, and stop immediately when typing resumes.
+    for delay in [0, 8, 16, 30, 44] {
+        if delay > 0 {
+            std::thread::sleep(Duration::from_millis(delay));
+        }
         if !current(hwnd, stamp) {
             return None;
         }
-        if SendInput(&keys, size_of::<INPUT>() as i32) != keys.len() as u32 {
-            let _ = field.caret.Select();
-            return None;
+        if let Some(after) = self::field(uia, new.chars().count(), app)
+            && unsafe {
+                uia.CompareElements(&field.element, &after.element)
+                    .ok()?
+                    .as_bool()
+            }
+            && after.text.replace('\u{a0}', " ") == new.replace('\u{a0}', " ")
+        {
+            return Some(after);
         }
     }
-    Some(())
+    None
 }
 
 fn layout(hwnd: HWND) -> HKL {
@@ -411,6 +478,16 @@ struct Undo {
     learn: Option<String>,
     element: IUIAutomationElement,
     layout: Option<u16>,
+}
+// A correction can expand a word into a phrase, but cannot remove words
+// or replace them with runs of spaces. Undo uses an exact stored snapshot.
+fn preserves_words(before: &str, after: &str) -> bool {
+    let words = |s: &str| s.split_whitespace().count();
+    let spaces = |s: &str| s.chars().filter(|c| c.is_whitespace()).count();
+    let Some(added) = words(after).checked_sub(words(before)) else {
+        return false;
+    };
+    spaces(after) == spaces(before) + added
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Job {
@@ -517,7 +594,10 @@ impl Session {
                     .chars()
                     .skip(undo.after.chars().count())
                     .collect::<String>();
-            replace(uia, hwnd, self.stamp, &field, &restored)?;
+            let after = replace(uia, hwnd, self.stamp, &field, &restored, &name)?;
+            if cfg.motion {
+                wave::show(hwnd, self.stamp, &after, &field.text, true);
+            }
             if let Some(lang) = undo.layout {
                 switch(hwnd, lang);
             }
@@ -555,11 +635,25 @@ impl Session {
             },
         );
         result.text.insert_str(0, prefix);
-        if result.text == field.text || !app.enabled() {
+        if result.text == field.text
+            || !app.enabled()
+            || !preserves_words(&field.text, &result.text)
+            || !current(hwnd, self.stamp)
+        {
             return None;
         }
         let prior = layout(hwnd).0 as u16;
-        replace(uia, hwnd, self.stamp, &field, &result.text)?;
+        let Some(after) = replace(uia, hwnd, self.stamp, &field, &result.text, &name) else {
+            if GENERATION.load(Ordering::Relaxed) == self.stamp {
+                self.count = 0;
+                self.history.clear();
+                self.preserved.clear();
+            }
+            return None;
+        };
+        if cfg.motion {
+            wave::show(hwnd, self.stamp, &after, &field.text, false);
+        }
         if let Some(lang) = result.language {
             switch(hwnd, lang);
         }
@@ -569,7 +663,7 @@ impl Session {
         }
         self.history.push(Undo {
             before: field.text,
-            after: result.text,
+            after: after.text,
             learn: result.learn,
             element: field.element,
             layout: result.language.map(|_| prior),

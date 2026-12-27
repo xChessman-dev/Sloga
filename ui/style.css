@@ -154,3 +154,38 @@ summary{cursor:pointer;color:var(--accent)}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
 .still *,.still *:before,.still *:after{animation:none!important;transition:none!important}
 
+/* Optical surfaces. Native controls stay in the document, over the refracted sky. */
+#liquid{pointer-events:none;position:fixed;inset:0;width:100%;height:100%}
+.liquid aside,.liquid .glass{backdrop-filter:none}
+.liquid aside{background:linear-gradient(125deg,#f8fdffac,#f9fbff72 70%,#f6fbff80);box-shadow:inset -3px 0 7px #ffffff42,4px 0 18px #3a5db010}
+.liquid .glass{
+ background:linear-gradient(142deg,#fff9,#fff6 49%,#f7faff85);
+ border-color:#ffffffa8;
+ box-shadow:inset 0 1px 2px #fff,inset 0 -2px 6px #ffffff78,inset 1px 0 3px #ffffffa6,
+ 0 1px 2px #455ea820,0 12px 30px #244a981a;
+}
+.liquid .hero{background:linear-gradient(112deg,#ffffff95,#e9f4ff53 45%,#fcf3ff12 82%)}
+.liquid .hero:before{opacity:.42}
+.liquid .hero:after{opacity:.32}
+.liquid .panel{background:linear-gradient(138deg,#ffffffad,#faffff8a 64%,#f6faff9c)}
+.liquid #pill,.liquid .shortcut{background:linear-gradient(137deg,#ffffffe0,#f6fcff66 70%,#ffffffa1);border-color:#fffd;box-shadow:inset 0 1px 1px white,inset 0 -2px 4px #ffffff80,0 4px 13px #434da41a}
+.liquid #pill{transition:transform .39s cubic-bezier(.15,.83,.26,1.12)}
+.liquid .paper{background:linear-gradient(145deg,#ffffffe1,#fcffffab);border-color:#ffffffea}
+.liquid .quiet,.liquid #undo{box-shadow:inset 0 1px 2px white,inset 0 -2px 4px #fff9,0 3px 7px #23368416}
+.liquid .primary{background:linear-gradient(157deg,#55adff 0%,#2178f9 29%,#275ff2 70%,#6b7bff);box-shadow:inset 0 1px 3px #ffffffe0,inset 0 -2px 4px #89b3ff,0 5px 13px #1e50d543}
+.switch:before{background-image:linear-gradient(180deg,#31426923,transparent 58%,#fff3)}
+.switch[aria-checked=true]:before,.switch.master[aria-checked=true]:before{background:linear-gradient(165deg,#2985fd 10%,#1466f2 63%,#4795ff);box-shadow:inset 0 2px 4px #2857cd5c,inset 0 -1px 1px #fff9,0 1px 3px #2865ff40}
+.switch:after{
+ background:radial-gradient(ellipse at 32% 14%,#fff 11%,#f5fbffbd 52%,#fff9 78%,#fff);
+ outline:1px solid #fff9;box-shadow:inset 0 1px 3px white,inset 0 -1px 2px #ecf8ff,0 1px 4px #17357670;
+ transition:transform .37s cubic-bezier(.23,1.43,.37,1),scale .19s var(--curve);
+}
+.switch:hover:after{scale:1.07}
+.switch:active:after{scale:1.28 1.14}
+.paper{position:relative}
+.sweep{position:absolute;pointer-events:none;overflow:hidden;border-radius:6px;z-index:1}
+.sweep i{width:80%;height:100%;display:block;position:absolute;top:0;left:0;will-change:transform;
+ background:linear-gradient(100deg,transparent 3%,#52d7ff32 24%,#5284ff57 41%,#c68bff6b 57%,#ff9bde40 73%,transparent 96%)}
+.sweep i:after{content:"";position:absolute;inset:auto 0 1px;height:2px;background:linear-gradient(90deg,transparent,#36bfff,#845aff,#ff7ace,transparent);filter:blur(.5px)}
+.text-copy{position:fixed;visibility:hidden;white-space:pre-wrap;overflow-wrap:break-word;pointer-events:none;left:0;top:0}
+
