@@ -1,0 +1,613 @@
+//! Windows adapter. Key notifications convey timing and boundaries only.
+//! Actual words come exclusively from a checked, focused UI Automation range.
+#[cfg(test)]
+mod tests;
+use crate::{App, Event, engine::Mode};
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+    mpsc::{self, Receiver, Sender},
+};
+use std::time::{Duration, Instant};
+use tao::event_loop::EventLoopProxy;
+use windows::{
+    Win32::{
+        Foundation::*,
+        System::{Com::*, Threading::*},
+        UI::{Accessibility::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    },
+    core::PWSTR,
+};
+
+#[derive(Copy, Clone)]
+enum Action {
+    Edit,
+    Space,
+    Back,
+    Reset,
+    ShiftDown,
+    ShiftUp,
+}
+
+struct Signal {
+    action: Action,
+    hwnd: isize,
+    stamp: u64,
+    now: Instant,
+}
+static QUEUE: OnceLock<Sender<Signal>> = OnceLock::new();
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub fn enable(enabled: bool) {
+    if ACTIVE.swap(enabled, Ordering::Relaxed) != enabled {
+        notify(Action::Reset);
+    }
+}
+
+fn pressed(k: VIRTUAL_KEY) -> bool {
+    unsafe { GetAsyncKeyState(k.0 as i32) < 0 }
+}
+fn shortcut() -> bool {
+    [VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
+        .into_iter()
+        .any(pressed)
+}
+fn notify(action: Action) {
+    if let Some(q) = QUEUE.get() {
+        let signal = Signal {
+            action,
+            hwnd: unsafe { GetForegroundWindow().0 as isize },
+            stamp: GENERATION.fetch_add(1, Ordering::Relaxed) + 1,
+            now: Instant::now(),
+        };
+        let _ = q.send(signal);
+    }
+}
+unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRESULT {
+    if code == 0 && ACTIVE.load(Ordering::Relaxed) {
+        let key = unsafe { &*(data.0 as *const KBDLLHOOKSTRUCT) };
+        if !key.flags.contains(LLKHF_INJECTED) {
+            let up = key.flags.contains(LLKHF_UP);
+            match VIRTUAL_KEY(key.vkCode as u16) {
+                VK_LSHIFT | VK_RSHIFT | VK_SHIFT => notify(if up {
+                    Action::ShiftUp
+                } else {
+                    Action::ShiftDown
+                }),
+                _ if up => (),
+                _ if shortcut() => notify(Action::Reset),
+                VK_SPACE => notify(Action::Space),
+                VK_BACK => notify(Action::Back),
+                k if matches!(k.0,0x30..=0x5a | 0x60..=0x6f | 0xba..=0xc0 | 0xdb..=0xde) => {
+                    notify(Action::Edit)
+                }
+                _ => notify(Action::Reset),
+            }
+        }
+    }
+    unsafe { CallNextHookEx(None, code, msg, data) }
+}
+unsafe extern "system" fn mouse(code: i32, msg: WPARAM, data: LPARAM) -> LRESULT {
+    if code == 0
+        && ACTIVE.load(Ordering::Relaxed)
+        && matches!(
+            msg.0 as u32,
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN
+        )
+    {
+        notify(Action::Reset);
+    }
+    unsafe { CallNextHookEx(None, code, msg, data) }
+}
+
+pub fn start(app: App, proxy: EventLoopProxy<Event>) {
+    let (tx, rx) = mpsc::channel();
+    if QUEUE.set(tx).is_err() {
+        return;
+    }
+    enable(app.enabled());
+    let errors = proxy.clone();
+    std::thread::spawn(move || unsafe {
+        let Ok(_key) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), None, 0) else {
+            let _ = errors.send_event(Event::Unavailable);
+            return;
+        };
+        let Ok(_mouse) = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), None, 0) else {
+            let _ = errors.send_event(Event::Unavailable);
+            return;
+        };
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    });
+    std::thread::spawn(move || unsafe {
+        if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
+            let _ = proxy.send_event(Event::Unavailable);
+            return;
+        }
+        if let Ok(uia) =
+            CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+        {
+            worker(app, &proxy, &uia, rx);
+        } else {
+            let _ = proxy.send_event(Event::Unavailable);
+        }
+        CoUninitialize();
+    });
+}
+
+fn process_name(hwnd: HWND) -> Option<String> {
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == std::process::id() {
+            return None;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut path = [0u16; 1024];
+        let mut size = path.len() as u32;
+        let result = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_FORMAT(0),
+            PWSTR(path.as_mut_ptr()),
+            &mut size,
+        );
+        let _ = CloseHandle(process);
+        result.ok()?;
+        Some(
+            String::from_utf16_lossy(&path[..size as usize])
+                .rsplit('\\')
+                .next()?
+                .to_ascii_lowercase(),
+        )
+    }
+}
+
+struct Field {
+    element: IUIAutomationElement,
+    caret: IUIAutomationTextRange,
+    text: String,
+    start: bool,
+}
+
+fn field(uia: &IUIAutomation, limit: usize, app: &str) -> Option<Field> {
+    unsafe {
+        let element = uia.GetFocusedElement().ok()?;
+        let kind = element.CurrentControlType().ok()?;
+        if !element.CurrentHasKeyboardFocus().ok()?.as_bool()
+            || !element.CurrentIsEnabled().ok()?.as_bool()
+            || element.CurrentIsPassword().ok()?.as_bool()
+            || !(kind == UIA_EditControlTypeId || kind == UIA_DocumentControlTypeId)
+        {
+            return None;
+        }
+        let class = element.CurrentClassName().ok()?.to_string().to_lowercase();
+        if [
+            "omnibox",
+            "urlbar",
+            "addressedit",
+            "password",
+            "monaco",
+            "codeeditor",
+            "richeditd2dpt-password",
+        ]
+        .iter()
+        .any(|k| class.contains(k))
+        {
+            return None;
+        }
+        let id = element
+            .CurrentAutomationId()
+            .ok()?
+            .to_string()
+            .to_lowercase();
+        if [
+            "password",
+            "addressedit",
+            "urlbar",
+            "address and search",
+            "omnibox",
+            "passwd",
+        ]
+        .iter()
+        .any(|s| id.contains(s))
+        {
+            return None;
+        }
+        let val = element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId);
+        if let Ok(value) = &val {
+            if value.CurrentIsReadOnly().ok()?.as_bool() {
+                return None;
+            }
+        } else if kind == UIA_DocumentControlTypeId
+            && !matches!(app, "winword.exe" | "notepad.exe" | "telegram.exe")
+        {
+            return None;
+        }
+        let pattern = element
+            .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+            .ok()?;
+        let selection = pattern.GetSelection().ok()?;
+        if selection.Length().ok()? != 1 {
+            return None;
+        }
+        let caret = selection.GetElement(0).ok()?;
+        if caret
+            .CompareEndpoints(
+                TextPatternRangeEndpoint_Start,
+                &caret,
+                TextPatternRangeEndpoint_End,
+            )
+            .ok()?
+            != 0
+        {
+            return None;
+        }
+        let after = caret.Clone().ok()?;
+        after
+            .MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, 1)
+            .ok()?;
+        if !after
+            .GetText(2)
+            .ok()?
+            .to_string()
+            .trim_matches(['\n', '\r'])
+            .is_empty()
+        {
+            return None;
+        }
+        let range = caret.Clone().ok()?;
+        let count = limit.min(180);
+        range
+            .MoveEndpointByUnit(
+                TextPatternRangeEndpoint_Start,
+                TextUnit_Character,
+                -(count as i32 + 1),
+            )
+            .ok()?;
+        let before = range.GetText(384).ok()?.to_string();
+        let line = before.rsplit(['\r', '\n']).next()?;
+        let drop_count = line.chars().count().saturating_sub(count);
+        let start = drop_count == 0
+            || line
+                .chars()
+                .take(drop_count)
+                .last()
+                .is_some_and(|c| ".!?…".contains(c));
+        let mut text: String = line.chars().skip(drop_count).collect();
+        if drop_count > 0 && !line.chars().nth(drop_count - 1)?.is_whitespace() && !start {
+            text = text[text.find(' ')?..].to_string();
+        }
+        if text.is_empty()
+            || text
+                .chars()
+                .any(|c| c.is_control() || c.len_utf16() != 1 || c == '\u{fffc}')
+        {
+            return None;
+        }
+        Some(Field {
+            element,
+            caret,
+            text,
+            start,
+        })
+    }
+}
+
+fn current(hwnd: HWND, stamp: u64) -> bool {
+    GENERATION.load(Ordering::Relaxed) == stamp
+        && unsafe { GetForegroundWindow() == hwnd }
+        && !shortcut()
+        && !pressed(VK_SHIFT)
+        && !pressed(VK_LBUTTON)
+}
+
+fn replace(uia: &IUIAutomation, hwnd: HWND, stamp: u64, field: &Field, new: &str) -> Option<()> {
+    let common = field
+        .text
+        .chars()
+        .zip(new.chars())
+        .take_while(|(a, b)| a == b)
+        .count()
+        .min(
+            field
+                .text
+                .chars()
+                .count()
+                .min(new.chars().count())
+                .saturating_sub(1),
+        );
+    let old_tail: String = field.text.chars().skip(common).collect();
+    let new_tail: String = new.chars().skip(common).collect();
+    if old_tail.is_empty() || new_tail.is_empty() || new_tail.chars().any(char::is_control) {
+        return None;
+    }
+    let mut keys = Vec::new();
+    for unit in new_tail.encode_utf16() {
+        for flags in [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP] {
+            keys.push(INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wScan: unit,
+                        dwFlags: flags,
+                        ..Default::default()
+                    },
+                },
+            });
+        }
+    }
+    unsafe {
+        // Re-read exactly the suffix we intend to replace. Never delete blind or touch the clipboard.
+        let range = field.caret.Clone().ok()?;
+        range
+            .MoveEndpointByUnit(
+                TextPatternRangeEndpoint_Start,
+                TextUnit_Character,
+                -(old_tail.chars().count() as i32),
+            )
+            .ok()?;
+        if range.GetText(384).ok()? != old_tail.as_str()
+            || !uia
+                .CompareElements(&field.element, &uia.GetFocusedElement().ok()?)
+                .ok()?
+                .as_bool()
+            || !current(hwnd, stamp)
+        {
+            return None;
+        }
+        range.Select().ok()?;
+        if !current(hwnd, stamp) {
+            return None;
+        }
+        if SendInput(&keys, size_of::<INPUT>() as i32) != keys.len() as u32 {
+            let _ = field.caret.Select();
+            return None;
+        }
+    }
+    Some(())
+}
+
+fn layout(hwnd: HWND) -> HKL {
+    unsafe { GetKeyboardLayout(GetWindowThreadProcessId(hwnd, None)) }
+}
+fn switch(hwnd: HWND, lang: u16) {
+    unsafe {
+        if GetForegroundWindow() != hwnd {
+            return;
+        }
+        let mut layouts = [HKL::default(); 32];
+        let n = GetKeyboardLayoutList(Some(&mut layouts));
+        if let Some(target) = layouts
+            .iter()
+            .take(n.max(0) as usize)
+            .find(|h| h.0 as u16 == lang || (lang == 0x409 && (h.0 as u16 & 0x3ff) == 9))
+        {
+            let mut info = GUITHREADINFO {
+                cbSize: size_of::<GUITHREADINFO>() as u32,
+                ..Default::default()
+            };
+            let focus = if GetGUIThreadInfo(0, &mut info).is_ok() && !info.hwndFocus.is_invalid() {
+                info.hwndFocus
+            } else {
+                hwnd
+            };
+            let _ = PostMessageW(
+                Some(focus),
+                WM_INPUTLANGCHANGEREQUEST,
+                WPARAM(0),
+                LPARAM(target.0 as isize),
+            );
+        }
+    }
+}
+
+struct Undo {
+    before: String,
+    after: String,
+    learn: Option<String>,
+    element: IUIAutomationElement,
+    layout: Option<u16>,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Job {
+    Boundary,
+    Pause,
+    Undo,
+}
+#[derive(Default)]
+struct Session {
+    hwnd: isize,
+    stamp: u64,
+    count: usize,
+    pending: Option<(Instant, Job)>,
+    preserved: String,
+    last_shift: Option<Instant>,
+    shift_tap: bool,
+    history: Vec<Undo>,
+    last: Option<Instant>,
+}
+
+impl Session {
+    fn signal(&mut self, s: Signal, delay: u64) {
+        if self.hwnd != s.hwnd
+            || self
+                .last
+                .is_some_and(|last| s.now.duration_since(last) > Duration::from_secs(60))
+            || matches!(s.action, Action::Reset)
+        {
+            *self = Self::default();
+        }
+        self.last = Some(s.now);
+        self.hwnd = s.hwnd;
+        self.stamp = s.stamp;
+        match s.action {
+            Action::ShiftDown => self.shift_tap = true,
+            Action::ShiftUp => {
+                if self.shift_tap {
+                    if self
+                        .last_shift
+                        .is_some_and(|t| s.now.duration_since(t) < Duration::from_millis(420))
+                    {
+                        self.pending = Some((s.now + Duration::from_millis(22), Job::Undo));
+                        self.last_shift = None;
+                    } else {
+                        self.last_shift = Some(s.now);
+                    }
+                }
+                self.shift_tap = false;
+            }
+            Action::Reset => (),
+            Action::Back => {
+                self.count = self.count.saturating_sub(1);
+                self.pending = None;
+                self.history.clear();
+                self.preserved.clear();
+                self.last_shift = None;
+                self.shift_tap = false;
+            }
+            Action::Edit | Action::Space => {
+                self.count = (self.count + 1).min(180);
+                self.shift_tap = false;
+                self.last_shift = None;
+                let space = matches!(s.action, Action::Space);
+                self.pending = Some((
+                    s.now + Duration::from_millis(if space { 30 } else { delay }),
+                    if space { Job::Boundary } else { Job::Pause },
+                ));
+            }
+        }
+    }
+    fn apply(
+        &mut self,
+        app: &App,
+        proxy: &EventLoopProxy<Event>,
+        uia: &IUIAutomation,
+        job: Job,
+    ) -> Option<()> {
+        let hwnd = HWND(self.hwnd as _);
+        if !current(hwnd, self.stamp) || self.count == 0 {
+            return None;
+        }
+        let name = process_name(hwnd)?;
+        let cfg = app.config();
+        if !cfg.enabled || !cfg.apps.get(&name).copied().unwrap_or(false) {
+            return None;
+        }
+        let field = field(uia, self.count, &name)?;
+        if job == Job::Undo {
+            let undo = self.history.last()?;
+            if !unsafe {
+                uia.CompareElements(&field.element, &undo.element)
+                    .ok()?
+                    .as_bool()
+            } || !field
+                .text
+                .replace('\u{a0}', " ")
+                .starts_with(&undo.after.replace('\u{a0}', " "))
+            {
+                return None;
+            }
+            let restored = undo.before.clone()
+                + &field
+                    .text
+                    .chars()
+                    .skip(undo.after.chars().count())
+                    .collect::<String>();
+            replace(uia, hwnd, self.stamp, &field, &restored)?;
+            if let Some(lang) = undo.layout {
+                switch(hwnd, lang);
+            }
+            if let Some(word) = &undo.learn
+                && cfg.learn
+            {
+                let _ = proxy.send_event(Event::Learn(word.to_owned()));
+            }
+            self.count = restored.chars().count();
+            self.preserved = restored;
+            self.history.pop();
+            return Some(());
+        }
+        if job == Job::Boundary && !field.text.ends_with([' ', '\u{a0}']) {
+            return None;
+        }
+        let mode = if job == Job::Boundary {
+            Mode::Boundary
+        } else {
+            Mode::Pause
+        };
+        let suffix = field
+            .text
+            .strip_prefix(&self.preserved)
+            .unwrap_or(&field.text);
+        let prefix = &field.text[..field.text.len() - suffix.len()];
+        let mut result = app.engine.correct(
+            suffix,
+            &cfg,
+            mode,
+            if prefix.is_empty() {
+                field.start
+            } else {
+                prefix.trim_end().ends_with(['.', '!', '?'])
+            },
+        );
+        result.text.insert_str(0, prefix);
+        if result.text == field.text || !app.enabled() {
+            return None;
+        }
+        let prior = layout(hwnd).0 as u16;
+        replace(uia, hwnd, self.stamp, &field, &result.text)?;
+        if let Some(lang) = result.language {
+            switch(hwnd, lang);
+        }
+        self.count = result.text.chars().count();
+        if self.history.len() >= 12 {
+            self.history.remove(0);
+        }
+        self.history.push(Undo {
+            before: field.text,
+            after: result.text,
+            learn: result.learn,
+            element: field.element,
+            layout: result.language.map(|_| prior),
+        });
+        Some(())
+    }
+}
+
+fn worker(app: App, proxy: &EventLoopProxy<Event>, uia: &IUIAutomation, rx: Receiver<Signal>) {
+    let mut session = Session::default();
+    loop {
+        let wait = session
+            .pending
+            .map(|(at, _)| at.saturating_duration_since(Instant::now()))
+            .unwrap_or(Duration::from_secs(60));
+        match rx.recv_timeout(wait) {
+            Ok(signal) => {
+                let (enabled, delay) = app.state();
+                if enabled {
+                    session.signal(signal, delay);
+                } else {
+                    session = Session::default();
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Some((_, mode)) = session.pending.take() {
+                    session.apply(&app, proxy, uia, mode);
+                    if mode == Job::Boundary && app.enabled() {
+                        session.pending = Some((
+                            Instant::now() + Duration::from_millis(app.state().1),
+                            Job::Pause,
+                        ));
+                    }
+                } else {
+                    session = Session::default();
+                }
+            }
+        }
+    }
+}

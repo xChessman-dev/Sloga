@@ -1,0 +1,182 @@
+'use strict';
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const send=(cmd,opts={})=>window.ipc.postMessage(JSON.stringify({cmd,...opts}));
+const icon=name=>'<svg class="ico" aria-hidden="true"><use href="#i'+name+'"/></svg>';
+const editor=$('#editor'), undoButton=$('#undo');
+let cfg, seq=0, pending, toastTimer, pauseTimer, sample=0, kept='';
+const edits=[];
+const examples=[editor.value,'helo alex i think we can finish it tomorow','ghbdtn rfr ltkf','я сегодян поеду к максиму в москву','если будешь дома напиши','я думаю что UserController уже работает'];
+const options=[
+ ['spelling','Орфография','SpellCheck'],['punctuation','Пунктуация','Quote'],
+ ['capitals','Заглавные буквы','CaseSensitive'],['layout','Смена раскладки','Languages'],
+ ['code','Пропуск кода','CodeXml']
+];
+const programs=[
+ ['telegram.exe','Telegram','Send'],['winword.exe','Microsoft Word','FileText'],['notepad.exe','Блокнот','NotebookPen'],
+ ['chrome.exe','Google Chrome','Globe'],['browser.exe','Яндекс Браузер','Globe'],
+ ['msedge.exe','Microsoft Edge','Globe'],['firefox.exe','Mozilla Firefox','Globe'],
+ ['brave.exe','Brave','Globe'],['opera.exe','Opera','Globe']
+];
+function rows(target,items,apps=false){
+  $(target).innerHTML=items.map(([flag,name,symbol,help],i)=>
+     '<label class="setting"><span class="tile c'+(i%5)+'">'+icon(symbol)+'</span><span class="opt-label">'+name+(help?'<small>'+help+'</small>':'')+'</span>'+
+     '<button type="button" class="switch" role="switch" aria-label="'+name+'" '+(apps?'data-exe':'data-flag')+'="'+flag+'" aria-checked="false"></button></label>').join('');
+}
+rows('#options',options);
+rows('#app-list',programs,true);
+rows('#settings-list',[
+  ['learn','Запоминать отмены','BookMarked','После отмены замены слова добавлять его в исключения.'],
+  ['motion','Анимации','Sparkles','Плавные переходы и движение клавиш.']
+]);
+$$('[data-i]').forEach(el=>el.insertAdjacentHTML('afterbegin',icon(el.dataset.i)));
+function toast(text){
+  clearTimeout(toastTimer);
+  const el=$('#toast');el.textContent=text;el.hidden=false;
+  toastTimer=setTimeout(()=>el.hidden=true,2600);
+}
+function save(){send('save',{cfg});}
+function sync(){
+  $$('[data-flag]').forEach(el=>el.setAttribute('aria-checked',String(cfg[el.dataset.flag])));
+  $$('[data-exe]').forEach(el=>el.setAttribute('aria-checked',String(!!cfg.apps[el.dataset.exe])));
+  $('#banner').classList.toggle('paused',!cfg.enabled);
+  $('#status').textContent=cfg.enabled?'Включена':'На паузе';
+  $('#apply').disabled=!cfg.enabled;
+  document.body.classList.toggle('still',!cfg.motion);
+  $('#delay').value=cfg.delay;$('#delay-value').textContent=cfg.delay+' мс';
+  if(!$('#words').hidden) renderWords();
+}
+$$('.switch').forEach(el=>el.onclick=()=>{
+  if(!cfg)return;
+  const obj=el.dataset.exe?cfg.apps:cfg,k=el.dataset.exe||el.dataset.flag;
+  obj[k]=!obj[k];sync();save();
+  if(!cfg.enabled)invalidate();
+});
+$('#delay').oninput=e=>$('#delay-value').textContent=e.target.value+' мс';
+$('#delay').onchange=e=>{cfg.delay=+e.target.value;save();};
+const pill=document.createElement('div');pill.id='pill';$('nav').prepend(pill);
+$$('nav button').forEach(el=>{
+  const label=el.textContent;
+  el.title=label;el.setAttribute('aria-label',label);
+  el.onclick=()=>{
+    if(el.hasAttribute('aria-current'))return;
+    $$('nav button').forEach(b=>b.removeAttribute('aria-current'));
+    el.setAttribute('aria-current','page');
+    pill.style.transform='translateY('+el.offsetTop+'px)';
+    $$('.view').forEach(v=>{v.hidden=v.id!==el.dataset.page;v.classList.toggle('enter',!v.hidden)});
+    $('#page-title').textContent=label;$('main').scrollTop=0;
+    if(el.dataset.page==='words')renderWords();
+  }
+});
+$$('[data-win]').forEach(el=>el.onclick=()=>send(el.dataset.win));
+for(const el of [$('#bar'),$('.brand')]){
+  el.onmousedown=e=>{if(e.button===0&&!e.target.closest('button'))send(e.detail===2?'maximize':'drag')};
+}
+$('#exit').onclick=()=>send('quit');
+window.addEventListener('blur',()=>document.body.classList.add('sleep'));
+window.addEventListener('focus',()=>document.body.classList.remove('sleep'));
+document.addEventListener('keydown',e=>{if(e.ctrlKey&&['r','+','-','=','0'].includes(e.key)||e.key==='F5')e.preventDefault()});
+function renderWords(){
+ const query=$('#query').value.toLowerCase(),entries=$('#entries');
+ const all=Object.entries(cfg.words).sort(([a],[b])=>a.localeCompare(b,'ru'));
+ const matches=all.filter(([k,v])=>k.includes(query)||v.toLowerCase().includes(query));
+ $('#word-count').textContent='Словарь · '+all.length;
+ entries.replaceChildren();
+ if(!matches.length){
+   const empty=document.createElement('div');empty.className='empty';
+   empty.innerHTML=icon('BookOpen')+(query?'Совпадений нет':'Здесь появятся ваши слова и исключения');
+   entries.append(empty);
+ }
+ for(const [k,v] of matches){
+   const row=document.createElement('div');row.className='entry';
+   row.innerHTML='<span></span>'+icon('ArrowRight')+'<span></span><button class="icon-btn" title="Удалить">'+icon('Trash2')+'</button>';
+   row.firstChild.textContent=k;row.children[2].textContent=v||'Без исправлений';
+   row.lastChild.setAttribute('aria-label','Удалить '+k);
+   row.lastChild.onclick=()=>{delete cfg.words[k];save();renderWords();toast('Слово удалено')};
+   entries.append(row);
+ }
+}
+$('#query').oninput=renderWords;
+$('#add-word').onsubmit=e=>{
+  e.preventDefault();
+  const key=$('#before').value.trim().toLowerCase(),value=$('#after').value.trim();
+  if(!key)return;
+  cfg.words[key]=value;
+  save();e.target.reset();$('#query').value='';renderWords();toast('Слово сохранено');
+};
+function invalidate(){
+  clearTimeout(pauseTimer);seq++;pending=null;
+}
+function resetEditor(value,label){
+ invalidate();edits.length=0;kept='';undoButton.disabled=true;editor.value=value;$('#result').textContent=label;
+}
+function check(mode){
+ if(!cfg?.enabled||!editor.value.trim())return;
+ if(mode!=='all' && (editor.selectionStart!==editor.value.length||editor.selectionEnd!==editor.selectionStart))return;
+ const prefix=mode!=='all' && editor.value.startsWith(kept)?kept:'';
+ pending={id:++seq,original:editor.value,mode,prefix};
+ send('correct',{id:seq,input:editor.value.slice(prefix.length),mode,start:!prefix||/[.!?]\s*$/.test(prefix)});
+}
+function undo(){
+ invalidate();
+ const previous=edits.pop();
+ if(!previous)return;
+ if(editor.value.startsWith(previous.text)){
+   editor.value=previous.original+editor.value.slice(previous.text.length);
+   kept=editor.value;
+   if(previous.learn && cfg.learn){send('learn',{word:previous.learn});toast('Слово добавлено в исключения')}
+   $('#result').textContent='Отменено';
+ }else{edits.length=0}
+ undoButton.disabled=!edits.length;
+ editor.focus();editor.setSelectionRange(editor.value.length,editor.value.length);
+}
+$('#clear').onclick=()=>{resetEditor('','');editor.focus()};
+$('#shuffle').onclick=()=>{sample=(sample+1)%examples.length;resetEditor(examples[sample],'Пример')};
+$('#apply').onclick=()=>{
+ invalidate();
+ if(!editor.value.trim()){editor.focus();return;}
+ check('all');
+};
+undoButton.onclick=undo;
+editor.oninput=e=>{
+ invalidate();
+ if(e.isComposing)return;
+ if(edits.length&&!editor.value.startsWith(edits.at(-1).text)){edits.length=0;undoButton.disabled=true}
+ $('#result').textContent='';
+ if(/\s$/u.test(editor.value))check('space');
+ pauseTimer=setTimeout(()=>check('pause'),cfg.delay);
+};
+let lastTap=-Infinity,shift=false;
+document.addEventListener('keydown',e=>{
+ if(e.key==='Shift'&&!e.altKey&&!e.ctrlKey&&!e.metaKey){shift=true}
+ else{shift=false;lastTap=-Infinity}
+});
+document.addEventListener('keyup',e=>{
+ if(e.key==='Shift'&&shift&&!$('#home').hidden){
+   const now=performance.now();
+   if(now-lastTap<420){undo();lastTap=-Infinity}else lastTap=now;
+   shift=false;
+ }
+});
+window.receive=msg=>{
+ if(msg.cfg){
+   cfg=msg.cfg;sync();
+   $('#warning').hidden=msg.available;
+   if(msg.failed)toast('Не удалось сохранить настройки на диске');
+   return;
+ }
+ if(!pending||msg.id!==pending.id||editor.value!==pending.original)return;
+ const {learn}=msg.result,{original,mode,prefix}=pending,text=prefix+msg.result.text;pending=null;
+ if(text===original){
+   if(mode==='all')$('#result').textContent='Нет правок';
+   return;
+ }
+ edits.push({original,text,learn});
+ if(edits.length>16)edits.shift();
+ editor.value=text;
+ editor.setSelectionRange(text.length,text.length);
+ undoButton.disabled=false;
+ $('#result').textContent='Исправлено';
+ if(cfg.motion&&!matchMedia('(prefers-reduced-motion: reduce)').matches)
+  $('.paper').animate([{backgroundColor:'#c4f4ec'},{backgroundColor:'#ffffffa8'}],{duration:570,easing:'ease-out'});
+};
+send('ready');

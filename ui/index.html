@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Sloga</title><style>/*STYLE*/</style>
+</head>
+<body>
+<!--ICONS-->
+<svg class="sky" viewBox="0 0 1060 720" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<defs>
+ <linearGradient id="wave" x1="0" y1=".9" x2="1" y2=".1"><stop stop-color="#98d4ff"/><stop offset=".34" stop-color="#98acff"/><stop offset=".64" stop-color="#d0bcfb"/><stop offset="1" stop-color="#ffe1f6"/></linearGradient>
+ <linearGradient id="layer" x1=".15" y1="0" x2=".95" y2=".8"><stop stop-color="#e4faff"/><stop offset=".5" stop-color="#b2ecff"/><stop offset="1" stop-color="#8597ff"/></linearGradient>
+ <linearGradient id="veil"><stop stop-color="#f8ffff" stop-opacity=".85"/><stop offset=".72" stop-color="#efecff" stop-opacity=".1"/><stop offset="1" stop-color="#fff" stop-opacity=".6"/></linearGradient>
+ <filter id="haze"><feGaussianBlur stdDeviation="30"/></filter>
+</defs>
+<path d="M-40 660C340 650 195 284 677 293S1085 97 1200 15V900H-40Z" fill="url(#wave)"/>
+<path d="M-50 450C210 470 193 760 612 504C827 356 954 486 1110 312L1160 770H-50Z" fill="url(#layer)"/>
+<path d="M-140 416C325 397 395 737 722 576S1042 379 1184 361L1190 461C931 489 781 843 480 714S186 430-140 553Z" fill="url(#veil)"/>
+<ellipse cx="1080" cy="680" rx="228" ry="192" fill="#dbbaff" filter="url(#haze)" opacity=".8"/>
+<path d="M-5 662C226 713 341 323 673 289S1097 170 1131 42" stroke="#fff" stroke-width="38" fill="none" filter="url(#haze)" opacity=".8"/>
+</svg>
+<header id="bar"><div class="chrome">
+ <button data-win="minimize" title="Свернуть" aria-label="Свернуть" data-i="Minus"></button>
+ <button data-win="maximize" title="Развернуть или восстановить" aria-label="Развернуть или восстановить" data-i="Square"></button>
+ <button data-win="hide" title="Скрыть в трей" aria-label="Скрыть в трей" data-i="X"></button>
+</div></header>
+<aside>
+ <div class="brand"><!--LOGO--><span>Sloga</span></div>
+ <nav aria-label="Основное меню">
+  <button data-page="home" data-i="LayoutGrid" aria-current="page">Обзор</button>
+  <button data-page="words" data-i="BookOpen">Мой словарь</button>
+  <button data-page="apps" data-i="AppWindow">Приложения</button>
+  <button data-page="settings" data-i="Settings2">Настройки</button>
+ </nav>
+ <div class="aside-foot">
+  <div class="shortcut"><div><kbd>Shift</kbd><b>+</b><kbd>Shift</kbd></div><span>Отменить правку</span></div>
+  <div class="local" data-i="ShieldCheck">Всё локально</div>
+ </div>
+</aside>
+<main>
+ <div class="top"><h1 id="page-title">Обзор</h1></div>
+ <div id="warning" role="alert" hidden>Системная коррекция недоступна. Закройте Sloga через меню в трее и запустите снова.</div>
+ <section class="view active" id="home">
+  <div class="glass hero" id="banner">
+   <div class="hero-text">
+    <div class="status"><span></span><b id="status">Включена</b></div>
+    <div class="title-row"><h2>Автокоррекция</h2><button class="switch master" role="switch" aria-label="Автокоррекция" data-flag="enabled" aria-checked="true"></button></div>
+    <div class="langs"><span>Русский</span><svg class="ico" viewBox="0 0 24 24"><path d="M3 8h17l-4-4M21 16H4l4 4"/></svg><span>Английский</span></div>
+   </div>
+   <div class="art"><!--KEYS--></div>
+  </div>
+  <div class="columns">
+   <article class="glass panel rules">
+    <h2>Правила</h2>
+    <div id="options"></div>
+   </article>
+   <article class="glass panel test">
+    <div class="test-heading"><h2>Проверка текста</h2><button class="icon-btn" id="shuffle" title="Другой пример" aria-label="Другой пример" data-i="RefreshCw"></button></div>
+    <div class="paper">
+     <textarea id="editor" maxlength="1600" spellcheck="false" autocorrect="off" autocomplete="off" placeholder="Напишите фразу с опечатками…" aria-label="Проверка автокоррекции">превет саша я думаю что сегодян всё получится</textarea>
+     <div class="caption"><span role="status" id="result">Пример</span><button id="clear" class="link">Очистить</button></div>
+    </div>
+    <div class="actions">
+     <button id="apply" class="primary" data-i="WandSparkles">Исправить</button>
+     <button class="icon-btn" id="undo" aria-label="Отменить исправление" title="Отменить · Shift + Shift" data-i="Undo2" disabled></button>
+    </div>
+   </article>
+  </div>
+ </section>
+ <section class="view" id="words" hidden>
+  <article class="glass panel">
+   <h2>Личные слова</h2>
+   <p>Оставьте замену пустой, чтобы Sloga пропускала слово.</p>
+   <form id="add-word">
+    <input required maxlength="40" id="before" placeholder="Слово" aria-label="Слово" spellcheck="false" pattern="[а-яА-ЯёЁa-zA-Z]+" title="Одно слово из русских или английских букв">
+    <span data-i="ArrowRight"></span>
+    <input maxlength="44" id="after" placeholder="Замена" aria-label="Замена" spellcheck="false" pattern="[а-яА-ЯёЁa-zA-Z '\-]*" title="Текст из букв, пробелов, дефисов и апострофов">
+    <button class="primary" data-i="Plus">Добавить</button>
+   </form>
+  </article>
+  <article class="glass panel list-panel">
+   <div class="list-title"><h2 id="word-count">Словарь</h2><label class="search" data-i="Search"><input type="search" id="query" placeholder="Поиск" aria-label="Поиск по словарю"></label></div>
+   <div id="entries"></div>
+  </article>
+ </section>
+ <section class="view" id="apps" hidden>
+  <article class="glass panel">
+   <h2>Где исправлять текст</h2>
+   <p>Для ВКонтакте и других сайтов включите нужный браузер. Работают поля, где Windows даёт доступ к тексту и курсору. Поля паролей пропускаются.</p>
+   <div id="app-list"></div>
+  </article>
+ </section>
+ <section class="view" id="settings" hidden>
+  <article class="glass panel">
+   <h2>Ввод и поведение</h2>
+   <div class="timing"><label for="delay">Пауза перед пунктуацией</label><output id="delay-value" for="delay"></output></div>
+   <input type="range" min="400" max="2000" step="50" id="delay">
+   <div id="settings-list"></div>
+   <div class="note"><b>Shift + Shift</b> отменяет последнюю правку. Нажмите Shift дважды подряд, не удерживая другие клавиши.</div>
+  </article>
+  <article class="glass panel about"><div class="list-title"><h2>Sloga <small>0.1.0</small></h2><button id="exit" class="quiet" data-i="Power">Выйти из Sloga</button></div>
+   <p>Словари и правила работают без интернета. В настройках сохраняются только ваши предпочтения и личный словарь.</p>
+   <details><summary>Словари и лицензии</summary>
+   <p>Отфильтрованные списки RU и EN из wordfreq 3.1.1, Robyn Speer, https://github.com/rspeer/wordfreq/. Производные данные распространяются на условиях CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/. Источники включают Wikipedia, Google Books Ngrams, Leeds Internet Corpus, ParaCrawl, OPUS OpenSubtitles 2018 (OpenSubtitles.org) и свободно доступные данные SUBTLEX, Marc Brysbaert и соавторы.</p>
+   <pre><!--LICENSE--></pre></details>
+  </article>
+ </section>
+</main>
+<div id="toast" role="status" hidden></div>
+<script>/*APP*/</script>
+</body></html>

@@ -1,0 +1,745 @@
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Settings {
+    pub enabled: bool,
+    pub spelling: bool,
+    pub punctuation: bool,
+    pub capitals: bool,
+    pub layout: bool,
+    pub code: bool,
+    pub learn: bool,
+    pub motion: bool,
+    pub delay: u64,
+    pub apps: BTreeMap<String, bool>,
+    pub words: BTreeMap<String, String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            spelling: true,
+            punctuation: true,
+            capitals: true,
+            layout: true,
+            code: true,
+            learn: true,
+            motion: true,
+            delay: 850,
+            apps: [
+                "telegram.exe",
+                "chrome.exe",
+                "msedge.exe",
+                "firefox.exe",
+                "browser.exe",
+                "brave.exe",
+                "opera.exe",
+                "winword.exe",
+                "notepad.exe",
+            ]
+            .into_iter()
+            .map(|name| (name.into(), true))
+            .collect(),
+            words: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct Correction {
+    pub text: String,
+    pub language: Option<u16>,
+    pub learn: Option<String>,
+}
+
+#[derive(Copy, Clone, PartialEq)]
+pub enum Mode {
+    Boundary,
+    Pause,
+    Full,
+}
+
+const EN: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,./";
+const RU: &str = "йцукенгшщзхъфывапролджэячсмитьбю.";
+const RU_LETTERS: &str = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя";
+const EN_LETTERS: &str = "abcdefghijklmnopqrstuvwxyz";
+
+pub struct Engine {
+    rank: HashMap<&'static str, usize>,
+    names: HashMap<String, &'static str>,
+}
+
+fn upper_first(s: &str) -> String {
+    let mut chars = s.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().collect::<String>() + chars.as_str())
+        .unwrap_or_default()
+}
+
+fn restore_case(original: &str, corrected: &str) -> String {
+    if original.chars().all(char::is_uppercase) && original.chars().count() > 1 {
+        corrected.to_uppercase()
+    } else if original.starts_with(char::is_uppercase) {
+        upper_first(corrected)
+    } else {
+        corrected.into()
+    }
+}
+
+fn protected_line(text: &str) -> bool {
+    [
+        "=>",
+        "->",
+        "::",
+        "==",
+        "!=",
+        ":=",
+        "()",
+        ");",
+        "&&",
+        "||",
+        "/*",
+        "*/",
+        " #include",
+        "let ",
+        "const ",
+        "fn ",
+        "def ",
+        "function ",
+        "var ",
+        "return ",
+        "import ",
+        "pub ",
+        "<?",
+        "</",
+        "SELECT ",
+        "use std",
+        "git ",
+        "npm ",
+        "cargo ",
+        "php artisan ",
+    ]
+    .iter()
+    .any(|marker| {
+        if marker.ends_with(' ') {
+            text.trim_start().starts_with(marker)
+        } else {
+            text.contains(marker)
+        }
+    }) || text.contains([
+        '{', '}', '_', '$', '\\', '[', ']', '~', '|', '^', '=', '<', '>', '\u{60}',
+    ]) || text.trim_start().starts_with(['/', '#', '@'])
+}
+
+fn explicit(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "превет" | "првиет" | "приветт" | "привте" | "приет" | "приыет" | "пирвет" => {
+            "привет"
+        }
+        "сегодян" | "сегоня" | "сегодя" | "сеогдня" | "сегоднч" | "сегдня" | "сиводня"
+        | "севодня" => "сегодня",
+        "завтро" | "звтра" | "завтар" => "завтра",
+        "спосибо" | "спасибр" | "спсаибо" | "спасбио" | "спаисбо" => {
+            "спасибо"
+        }
+        "пожалуйсто" | "пожалуста" | "пожалуйства" => "пожалуйста",
+        "напсиал" | "написла" => "написал",
+        "напсанную" => "написанную",
+        "напши" => "напиши",
+        "хачу" | "хочуь" => "хочу",
+        "потмоу" | "патому" | "потомуч" => "потому",
+        "потомучто" | "потомушто" => "потому что",
+        "придти" => "прийти",
+        "вообщем" => "в общем",
+        "врядли" => "вряд ли",
+        "будеш" => "будешь",
+        "знаеш" => "знаешь",
+        "сможеш" => "сможешь",
+        "успееш" => "успеешь",
+        "делаеш" => "делаешь",
+        "хочеш" => "хочешь",
+        "кароче" => "короче",
+        "извените" => "извините",
+        "извени" => "извини",
+        "тожеже" => "тоже",
+        "хорошшо" | "хоршо" | "хорошр" => "хорошо",
+        "програма" => "программа",
+        "програму" => "программу",
+        "зделать" => "сделать",
+        "зделал" => "сделал",
+        "вобщем" => "в общем",
+        "девченки" => "девчонки",
+        "здесьь" | "сдесь" => "здесь",
+        "учавствовать" => "участвовать",
+        "какбы" => "как бы",
+        "придеться" => "придётся",
+        "можетбыть" => "может быть",
+        "щас" | "крч" | "спс" | "хз" | "че" | "инет" | "прога" | "прогу" | "ларка" | "деплой"
+        | "запушить" => return None,
+        "helo" | "helllo" | "hlelo" | "hellp" | "helloo" => "hello",
+        "wrold" | "wrld" | "wolrd" | "worldd" => "world",
+        "teh" | "hte" => "the",
+        "thier" => "their",
+        "taht" => "that",
+        "adn" => "and",
+        "wiht" => "with",
+        "tomorow" | "tommorow" | "tommorrow" => "tomorrow",
+        "becuase" | "becouse" | "beacuse" => "because",
+        "recieve" => "receive",
+        "definately" => "definitely",
+        "seperate" => "separate",
+        "tahnks" | "thnaks" => "thanks",
+        "plese" => "please",
+        "dont" => "don't",
+        "doesnt" => "doesn't",
+        "isnt" => "isn't",
+        "wont" => "won't",
+        "cant" => "can't",
+        "youre" => "you're",
+        "didnt" => "didn't",
+        "couldnt" => "couldn't",
+        "im" => "I'm",
+        _ => return None,
+    })
+}
+
+fn is_address(s: &str) -> bool {
+    matches!(
+        s,
+        "саш"
+            | "саша"
+            | "саня"
+            | "вань"
+            | "ваня"
+            | "макс"
+            | "маша"
+            | "маш"
+            | "дим"
+            | "дима"
+            | "лёш"
+            | "леш"
+            | "лёша"
+            | "леша"
+            | "аня"
+            | "ань"
+            | "катя"
+            | "кать"
+            | "артём"
+            | "артем"
+            | "андрей"
+            | "олег"
+            | "миша"
+            | "миш"
+            | "игорь"
+            | "серёга"
+            | "серега"
+            | "никита"
+            | "савелий"
+            | "алексей"
+            | "максим"
+            | "alex"
+            | "john"
+            | "mike"
+            | "james"
+            | "sarah"
+            | "anna"
+            | "tom"
+            | "kate"
+            | "peter"
+            | "друзья"
+            | "ребята"
+            | "коллеги"
+    )
+}
+
+fn comma(prev: &str, current: &str, next: &str, index: usize, first: &str) -> bool {
+    let greet = |w: &str| {
+        matches!(
+            w,
+            "привет"
+                | "здравствуй"
+                | "здравствуйте"
+                | "спасибо"
+                | "пока"
+                | "hello"
+                | "hi"
+                | "hey"
+                | "thanks"
+        )
+    };
+    let intro = |w: &str| {
+        matches!(
+            w,
+            "пожалуйста"
+                | "конечно"
+                | "наверное"
+                | "возможно"
+                | "кстати"
+                | "кажется"
+                | "например"
+                | "однако"
+                | "извини"
+                | "извините"
+        )
+    };
+    (greet(prev) && is_address(current))
+        || (index == 2 && greet(first) && is_address(prev) && !matches!(current, "и" | "and"))
+        || (index == 1
+            && (intro(prev)
+                || matches!(
+                    prev,
+                    "да" | "нет"
+                        | "yes"
+                        | "no"
+                        | "well"
+                        | "however"
+                        | "unfortunately"
+                        | "привет"
+                        | "здравствуйте"
+                        | "здравствуй"
+                )))
+        || (index == 1
+            && is_address(first)
+            && matches!(
+                current,
+                "я" | "ты"
+                    | "как"
+                    | "когда"
+                    | "если"
+                    | "напиши"
+                    | "привет"
+                    | "скажи"
+                    | "пожалуйста"
+                    | "можешь"
+                    | "can"
+                    | "could"
+                    | "please"
+                    | "i"
+                    | "if"
+            ))
+        || (matches!(current, "но" | "зато" | "однако" | "but")
+            && !matches!(prev, "и" | "а" | "не" | "and"))
+        || (current == "а"
+            && !matches!(
+                prev,
+                "ну" | "буква" | "пункт" | "класс" | "группа" | "вариант"
+            ))
+        || (matches!(current, "потому" | "так")
+            && matches!((current, next), ("потому", "что") | ("так", "как")))
+        || (matches!(
+            current,
+            "что"
+                | "как"
+                | "когда"
+                | "где"
+                | "кто"
+                | "почему"
+                | "сколько"
+                | "зачем"
+                | "куда"
+                | "чтобы"
+        ) && matches!(
+            prev,
+            "думаю"
+                | "думал"
+                | "думала"
+                | "думаешь"
+                | "знаю"
+                | "знал"
+                | "знаешь"
+                | "знаем"
+                | "сказал"
+                | "сказала"
+                | "говорит"
+                | "понимаю"
+                | "понимаешь"
+                | "понял"
+                | "поняла"
+                | "вижу"
+                | "считаю"
+                | "кажется"
+                | "надеюсь"
+                | "помню"
+                | "уверен"
+                | "уверена"
+                | "похоже"
+                | "чувствую"
+                | "слышал"
+                | "скажи"
+                | "напиши"
+                | "подскажи"
+                | "расскажи"
+                | "забыл"
+                | "покажи"
+                | "решил"
+                | "жду"
+                | "важно"
+                | "видно"
+                | "рад"
+                | "хорошо"
+                | "значит"
+                | "понятно"
+                | "нужно"
+                | "хочу"
+                | "главное"
+                | "смотри"
+        ))
+        || (current == "потому что")
+        || (index == 1
+            && matches!(first, "hey" | "hi" | "hello")
+            && matches!(current, "how" | "what" | "can" | "could"))
+        || (current == "and"
+            && index >= 3
+            && matches!(next, "i" | "he" | "she" | "they" | "we" | "you"))
+        || (matches!(
+            current,
+            "если"
+                | "хотя"
+                | "чтобы"
+                | "который"
+                | "которые"
+                | "которая"
+                | "которое"
+                | "которого"
+                | "которую"
+                | "которых"
+        ) && !matches!(
+            prev,
+            "и" | "а"
+                | "но"
+                | "даже"
+                | "только"
+                | "то"
+                | "что"
+                | "для"
+                | "того"
+                | "чем"
+                | "в"
+                | "на"
+                | "из"
+                | "с"
+                | "без"
+                | "за"
+                | "до"
+                | "к"
+                | "при"
+                | "особенно"
+        ))
+        || (current == "пожалуйста" && !matches!(prev, "и" | "ну" | "скажи-ка"))
+        || (prev == "пожалуйста" && !matches!(current, "и" | "или"))
+        || (matches!(first, "если" | "когда")
+            && index >= 3
+            && matches!(
+                current,
+                "то" | "напиши" | "позвони" | "скажи" | "дай" | "заходи"
+            ))
+}
+
+fn question(line: &str) -> bool {
+    let tail = line
+        .rsplit(['.', '!', '?', '…'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    let clause = tail.rsplit(',').next().unwrap_or("").trim();
+    let greeting = tail.starts_with("привет,")
+        || tail.starts_with("здравствуй,")
+        || tail.starts_with("hello,")
+        || tail.starts_with("hi,")
+        || tail.starts_with("hey,");
+    if clause != tail && !greeting && !is_address(tail.split(',').next().unwrap_or("")) {
+        return false;
+    }
+    matches!(
+        clause,
+        "как дела"
+            | "как ты"
+            | "как у тебя дела"
+            | "что нового"
+            | "ты где"
+            | "ты дома"
+            | "ты тут"
+            | "как настроение"
+            | "как прошёл день"
+            | "как прошел день"
+            | "что делаешь"
+            | "как жизнь"
+            | "который час"
+            | "ты на связи"
+            | "как у вас дела"
+            | "что случилось"
+            | "ты как"
+            | "how are you"
+            | "what's up"
+            | "how's it going"
+            | "where are you"
+            | "are you there"
+            | "are you sure"
+            | "what time is it"
+    )
+}
+
+impl Engine {
+    pub fn new() -> Self {
+        let rank = [
+            include_str!("../assets/ru.txt"),
+            include_str!("../assets/en.txt"),
+        ]
+        .into_iter()
+        .flat_map(|list| list.lines().enumerate().map(|(i, w)| (w, i + 1)))
+        .collect();
+        let names = include_str!("../assets/names.txt")
+            .split_whitespace()
+            .map(|name| (name.to_lowercase(), name))
+            .collect();
+        Self { rank, names }
+    }
+
+    fn layout(&self, word: &str) -> Option<(String, u16)> {
+        let (from, to, lang) = if word.is_ascii() {
+            (EN, RU, 0x419)
+        } else {
+            (RU, EN, 0x409)
+        };
+        let mapped: String = word
+            .chars()
+            .map(|c| to.chars().nth(from.chars().position(|k| k == c)?))
+            .collect::<Option<_>>()?;
+        let limit = match word.chars().count() {
+            0..=2 => return None,
+            3 => 1600,
+            4 => 15000,
+            _ => 75000,
+        };
+        if self.rank.get(mapped.as_str()).is_some_and(|r| *r <= limit)
+            || self.names.contains_key(&mapped)
+        {
+            Some((mapped, lang))
+        } else {
+            None
+        }
+    }
+
+    // Only try one edit, and prefer transpositions over unrelated substitutions.
+    fn typo(&self, word: &str) -> Option<String> {
+        let mut chars: Vec<_> = word.chars().collect();
+        let n = chars.len();
+        if !(5..=20).contains(&n) {
+            return None;
+        }
+        let alphabet = if word.is_ascii() {
+            EN_LETTERS
+        } else {
+            RU_LETTERS
+        };
+        let mut best = (usize::MAX, String::new());
+        let mut second = usize::MAX;
+        let mut test = |chars: &[char], cost: usize| {
+            let candidate: String = chars.iter().collect();
+            if let Some(&rank) = self.rank.get(candidate.as_str()) {
+                let score = (rank + 150) * cost;
+                if score < best.0 {
+                    if best.1 != candidate {
+                        second = best.0;
+                    }
+                    best = (score, candidate);
+                } else if candidate != best.1 {
+                    second = second.min(score);
+                }
+            }
+        };
+        for i in 0..n {
+            if i + 1 < n {
+                chars.swap(i, i + 1);
+                test(&chars, 1);
+                chars.swap(i, i + 1);
+            }
+            let orig = chars.remove(i);
+            let double = chars.get(i) == Some(&orig) || i > 0 && chars[i - 1] == orig;
+            test(&chars, if double { 1 } else { 5 });
+            chars.insert(i, orig);
+        }
+        if n >= 6 {
+            for i in 0..=n {
+                for letter in alphabet.chars() {
+                    chars.insert(i, letter);
+                    test(&chars, 4);
+                    chars.remove(i);
+                    if i < n {
+                        let orig = std::mem::replace(&mut chars[i], letter);
+                        test(&chars, 8);
+                        chars[i] = orig;
+                    }
+                }
+            }
+        }
+        (best.0 < if n < 6 { 8000 } else { 44000 } && second > best.0.saturating_mul(2))
+            .then_some(best.1)
+    }
+
+    fn word(
+        &self,
+        raw: &str,
+        start: bool,
+        cfg: &Settings,
+    ) -> (String, Option<u16>, Option<String>) {
+        let key = raw.to_lowercase();
+        if let Some(custom) = cfg.words.get(&key) {
+            return (
+                if custom.is_empty() {
+                    raw.to_owned()
+                } else {
+                    custom.clone()
+                },
+                None,
+                None,
+            );
+        }
+        let mixed =
+            raw.chars().skip(1).any(char::is_uppercase) && !raw.chars().all(char::is_uppercase);
+        let same_alphabet = raw.chars().all(|c| c.is_ascii_alphabetic())
+            || key.chars().all(|c| RU_LETTERS.contains(c));
+        if !same_alphabet
+            || mixed
+            || matches!(
+                key.as_str(),
+                "крч"
+                    | "хз"
+                    | "спс"
+                    | "щас"
+                    | "че"
+                    | "прога"
+                    | "прогу"
+                    | "ларка"
+                    | "деплой"
+                    | "запушить"
+                    | "lol"
+                    | "omg"
+                    | "brb"
+            )
+        {
+            return (raw.into(), None, None);
+        }
+        let mut value = key.clone();
+        let mut lang = None;
+        let known = self.rank.contains_key(key.as_str()) || self.names.contains_key(&key);
+        if cfg.spelling
+            && let Some(v) = explicit(&key)
+        {
+            value = v.into();
+        } else if !known {
+            if cfg.layout
+                && let Some((mapped, l)) = self.layout(&key)
+            {
+                value = mapped;
+                lang = Some(l)
+            } else if cfg.spelling
+                && !raw.chars().all(char::is_uppercase)
+                && let Some(v) = self.typo(&key)
+            {
+                value = v
+            }
+        }
+        let learn = (value != key).then_some(key);
+        let mut result = restore_case(raw, &value);
+        if cfg.capitals {
+            if let Some(name) = self.names.get(&value)
+                && !raw.chars().all(char::is_uppercase)
+            {
+                result = name.to_string();
+            } else if start || value == "i" {
+                result = upper_first(&result);
+            }
+        }
+        (result, lang, learn)
+    }
+
+    pub fn correct(
+        &self,
+        input: &str,
+        cfg: &Settings,
+        mode: Mode,
+        sentence_start: bool,
+    ) -> Correction {
+        let mut out = Correction::default();
+        for (i, line) in input.split_inclusive('\n').enumerate() {
+            if !cfg.enabled || cfg.code && protected_line(line) || line.len() > 4096 {
+                out.text.push_str(line);
+                continue;
+            }
+            let mut chunks: Vec<_> = line.split_inclusive(char::is_whitespace).collect();
+            let last = chunks.iter().rposition(|w| !w.trim().is_empty());
+            let mut items = Vec::new();
+            let mut sentence = sentence_start || i > 0;
+            for (j, chunk) in chunks.drain(..).enumerate() {
+                let front = chunk.trim_start_matches(['«', '"', '“', '(', '—', '‘']);
+                let core = front
+                    .trim_end_matches(|c: char| c.is_whitespace() || ".,!?…;:»”\")".contains(c));
+                let prefix = &chunk[..chunk.len() - front.len()];
+                let suffix = &front[core.len()..];
+                if core.is_empty() {
+                    items.push((chunk.to_string(), String::new(), false));
+                    continue;
+                }
+                let (word, lang, learn) = if mode != Mode::Boundary || Some(j) == last {
+                    self.word(core, sentence, cfg)
+                } else {
+                    (core.to_string(), None, None)
+                };
+                if let Some(k) = learn {
+                    out.learn = if out.learn.is_none() {
+                        Some(k)
+                    } else {
+                        Some(String::new())
+                    };
+                }
+                if Some(j) == last {
+                    out.language = lang;
+                }
+                let ending = suffix.contains(['.', '?', '!', '…']);
+                let decorated = format!("{prefix}{word}{suffix}");
+                items.push((decorated, word.to_lowercase(), ending));
+                sentence = ending;
+            }
+            let mut first = "";
+            let mut index = 0;
+            let mut previous = "";
+            for (j, (part, lower, end)) in items.iter().enumerate() {
+                if lower.is_empty() {
+                    out.text.push_str(part);
+                    continue;
+                }
+                if index == 0 {
+                    first = lower.as_str();
+                }
+                let next = items.get(j + 1).map(|p| p.1.as_str()).unwrap_or_default();
+                if mode != Mode::Boundary
+                    && cfg.punctuation
+                    && index > 0
+                    && out.text.ends_with([' ', '\u{a0}'])
+                    && out.text.trim_end().ends_with(char::is_alphabetic)
+                    && comma(previous, lower, next, index, first)
+                {
+                    out.text.insert(out.text.trim_end().len(), ',');
+                }
+                out.text.push_str(part);
+                previous = lower;
+                index = if *end { 0 } else { index + 1 };
+            }
+            if cfg.punctuation
+                && mode != Mode::Boundary
+                && !line.ends_with(char::is_whitespace)
+                && question(out.text.rsplit('\n').next().unwrap_or(""))
+            {
+                out.text.push('?');
+            }
+        }
+        out.learn = out.learn.filter(|k| !k.is_empty());
+        out
+    }
+}
