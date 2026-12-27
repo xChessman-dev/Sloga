@@ -1,6 +1,27 @@
 use super::*;
 mod qt;
 
+// Optional on a shared desktop. Only the time of the last input is queried.
+fn wait_for_idle_desktop() {
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    if std::env::var("SLOGA_WAIT_IDLE").as_deref() != Ok("1") {
+        return;
+    }
+    let mut last = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        ..Default::default()
+    };
+    for _ in 0..50 {
+        let now = unsafe { GetTickCount() };
+        assert!(unsafe { GetLastInputInfo(&mut last) }.as_bool());
+        if (8_000..i32::MAX as u32).contains(&now.wrapping_sub(last.dwTime)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    panic!("Desktop is busy, no test window opened");
+}
+
 // Each fixture owns its UIA apartment. Release its proxies before starting
 // the next provider, even if a test assertion unwinds.
 pub(super) struct TestCom;
@@ -200,14 +221,31 @@ fn paste_debounces_and_does_not_follow_the_user_into_other_fields() {
 
 #[test]
 fn refuse_lost_words_and_inserted_spaces() {
-    assert!(!preserves_words("привет мир как дела", "Привет,          "));
-    assert!(!preserves_words("привет мир как дела", "Привет, мир! Как?"));
-    assert!(!preserves_words("привет мир", "Привет,   мир"));
+    assert!(!preserves_words(
+        "привет мир как дела",
+        "Привет,          ",
+        0
+    ));
+    assert!(!preserves_words(
+        "привет мир как дела",
+        "Привет, мир! Как?",
+        0
+    ));
+    assert!(!preserves_words("привет мир", "Привет,   мир", 0));
     assert!(preserves_words(
         "привет  мир как дела ",
-        "Привет,  мир! Как дела? "
+        "Привет,  мир! Как дела? ",
+        0
     ));
-    assert!(preserves_words("потомучто", "потому что"));
+    assert!(!preserves_words("что то", "что", 1));
+    assert!(!preserves_words("что то", "что-то", 0));
+    assert!(preserves_words("что то", "Что-то", 1));
+    assert!(preserves_words(
+        "ну ка найди что то",
+        "Ну-ка найди что-то",
+        2
+    ));
+    assert!(preserves_words("потомучто", "потому что", 0));
 }
 
 // Manual opt-in integration case. Only the single disposable Notepad document
@@ -389,6 +427,7 @@ fn shift_twice_only_without_other_keys() {
 #[test]
 #[ignore = "requires an interactive desktop for an isolated WebView2 test field"]
 fn webview_edit_and_undo() {
+    wait_for_idle_desktop();
     // Verify that the two notification sources can be registered on this desktop.
     // ACTIVE stays false and no user input is processed during the test.
     unsafe {
@@ -628,6 +667,27 @@ fn webview_edit_and_undo() {
             field(&uia, 180, unknown).unwrap().text,
             "Давай сегодня встр"
         );
+        // One boundary event can represent a burst of missed keystrokes.
+        proxy.send_event(9).unwrap();
+        wait("testSloga");
+        let mut cfg = app.config();
+        cfg.switch_layout = false;
+        app.set(cfg).unwrap();
+        let original = "xnj nj yt nj ";
+        assert_eq!(field(&uia, 180, unknown).unwrap().text, original);
+        session = Session {
+            hwnd: hwnd.0 as isize,
+            count: 1,
+            ..Default::default()
+        };
+        session
+            .apply_in(&app, &uia, Job::Boundary, unknown, |_| {})
+            .expect("multiword layout and hyphen");
+        assert_eq!(field(&uia, 180, unknown).unwrap().text, "Что-то не то ");
+        session
+            .apply_in(&app, &uia, Job::Undo, unknown, |_| {})
+            .expect("undo complete phrase");
+        assert_eq!(field(&uia, 180, unknown).unwrap().text, original);
         let mut cfg = app.config();
         cfg.other_apps = false;
         app.set(cfg).unwrap();
@@ -663,6 +723,9 @@ fn webview_edit_and_undo() {
         }
         if let WindowEvent::UserEvent(8)=event{
             web.evaluate_script("testSloga.value='Давай сегодня встр';testSloga.focus();testSloga.setSelectionRange(18,18)").unwrap();
+        }
+        if let WindowEvent::UserEvent(9)=event{
+            web.evaluate_script("testSloga.value='xnj nj yt nj ';testSloga.focus();testSloga.setSelectionRange(testSloga.value.length,testSloga.value.length)").unwrap();
         }
         timed_out=Instant::now()>end;
         if join.is_finished() || timed_out {

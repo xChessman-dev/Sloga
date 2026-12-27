@@ -214,6 +214,253 @@ fn punctuation_keys_in_layout_are_dictionary_checked() {
         assert_eq!(full(input), expected, "{input}");
     }
 }
+
+#[test]
+fn layout_phrases_work_on_space_and_pause() {
+    let mut failures = Vec::new();
+    for (input, when_typed, full, lang) in [
+        (
+            "ghbdtn rfr ltkf ",
+            "Привет как дела ",
+            "Привет, как дела? ",
+            0x419,
+        ),
+        ("руддщ цщкдв ", "Hello world ", "Hello world ", 0x409),
+        ("рщц фку нщг ", "How are you ", "How are you? ", 0x409),
+        ("ш фь рщьу ", "I am home ", "I am home ", 0x409),
+        ("z nt,z k.,k. ", "Я тебя люблю ", "Я тебя люблю ", 0x419),
+        (
+            "rfr e nt,z ltkf ",
+            "Как у тебя дела ",
+            "Как у тебя дела? ",
+            0x419,
+        ),
+        ("z yt pyf. ", "Я не знаю ", "Я не знаю ", 0x419),
+        ("ns ult ", "Ты где ", "Ты где? ", 0x419),
+        ("'nj ntcn ", "Это тест ", "Это тест ", 0x419),
+        (
+            "руддщ рщц фку нщг ",
+            "Hello how are you ",
+            "Hello, how are you? ",
+            0x409,
+        ),
+        ("rfr ns ", "Как ты ", "Как ты? ", 0x419),
+        (
+            "ghbdtn  rfr  ltkf ",
+            "Привет  как  дела ",
+            "Привет,  как  дела? ",
+            0x419,
+        ),
+        ("vyt [jhjij ", "Мне хорошо ", "Мне хорошо ", 0x419),
+        ("xnj nj yt nj ", "Что-то не то ", "Что-то не то ", 0x419),
+    ] {
+        for mode in [Mode::Boundary, Mode::ChatBoundary, Mode::Pause, Mode::Full] {
+            let result = ENGINE.correct(input, &Settings::default(), mode, true);
+            let expected = if matches!(mode, Mode::Boundary | Mode::ChatBoundary) {
+                when_typed
+            } else {
+                full
+            };
+            if result.text != expected || result.language != Some(lang) {
+                failures.push((input, expected, result.text, result.language));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn layout_phrases_stop_at_language_and_code_boundaries() {
+    let cfg = Settings::default();
+    for text in [
+        "I need help ",
+        "Hello world ",
+        "API SQL HTML ",
+        "GitHub Sloga ",
+        "Yes, we can ",
+        "Всё хорошо ",
+        "My name is Alex ",
+        "let test = 'ghbdtn rfr'; ",
+        "test@example.com ",
+        "https://host/ghbdtn ",
+    ] {
+        let c = ENGINE.correct(text, &cfg, Mode::Boundary, true);
+        assert_eq!(c.text, text, "{text}");
+        assert_eq!(c.language, None);
+    }
+    let edit = ENGINE.correct("I use Rust ghbdtn rfr ltkf ", &cfg, Mode::Boundary, true);
+    assert_eq!(edit.text, "I use Rust привет как дела ");
+    assert_eq!(edit.language, Some(0x419));
+    let edit = ENGINE.correct("ghbdtn rfr ltkf GitHub", &cfg, Mode::Pause, true);
+    assert_eq!(edit.language, None);
+    assert!(edit.text.ends_with("GitHub"));
+    let off = Settings {
+        layout: false,
+        capitals: false,
+        spelling: false,
+        punctuation: false,
+        ..Default::default()
+    };
+    assert_eq!(
+        ENGINE.correct("z nt,z k.,k.", &off, Mode::Full, true).text,
+        "z nt,z k.,k."
+    );
+    let plain = Settings {
+        code: false,
+        ..cfg.clone()
+    };
+    assert_eq!(
+        ENGINE.correct("[jhjij", &plain, Mode::Full, true).text,
+        "Хорошо"
+    );
+    assert_eq!(
+        ENGINE.correct("vyt [jhjij", &plain, Mode::Full, true).text,
+        "Мне хорошо"
+    );
+    assert_eq!(
+        ENGINE.correct("что то", &plain, Mode::Boundary, true).joins,
+        1
+    );
+    let mut dict = cfg;
+    dict.words.insert("ghbdtn".into(), String::new());
+    assert_eq!(
+        ENGINE
+            .correct("ghbdtn rfr ltkf ", &dict, Mode::Boundary, true)
+            .text,
+        "ghbdtn как дела "
+    );
+}
+
+#[test]
+fn hyphens_in_prose_and_counterexamples() {
+    let mut failures = Vec::new();
+    for (input, expected) in [
+        ("что то не то", "Что-то не то"),
+        ("у меня что то есть", "У меня что-то есть"),
+        ("ну ка что то покажи", "Ну-ка что-то покажи"),
+        ("по моему плану", "По моему плану"),
+        ("кое как", "Кое-как"),
+        ("что-нибудь", "Что-нибудь"),
+        ("что нибудь", "Что-нибудь"),
+        ("чтото не то", "Что-то не то"),
+        ("что-то не то", "Что-то не то"),
+        ("а ну ка", "А ну-ка"),
+        ("ну ка покажи", "Ну-ка покажи"),
+        ("ну как дела", "Ну как дела"),
+        ("я знаю что то интересное", "Я знаю что-то интересное"),
+        (
+            "я думаю что то решение верное",
+            "Я думаю, что то решение верное",
+        ),
+        ("я знаю что то же самое", "Я знаю, что то же самое"),
+        ("типа того", "Типа того"),
+        ("как будто", "Как будто"),
+        ("кто то пришёл", "Кто-то пришёл"),
+        ("где то там", "Где-то там"),
+        ("когда нибудь", "Когда-нибудь"),
+        ("какой либо", "Какой-либо"),
+        ("почему то не работает", "Почему-то не работает"),
+        ("всё таки получилось", "Всё-таки получилось"),
+        ("из за дождя", "Из-за дождя"),
+        ("из под стола", "Из-под стола"),
+        ("кое что", "Кое-что"),
+        ("кое с кем", "Кое с кем"),
+        ("по русски", "По-русски"),
+        ("по моему мнению", "По моему мнению"),
+        ("во первых", "Во-первых"),
+        ("скажи ка", "Скажи-ка"),
+        ("что  то", "Что  то"),
+        ("что, то", "Что, то"),
+        ("что то, где то", "Что-то, где-то"),
+        ("что\u{a0}то", "Что-то"),
+        ("const text = 'что то';", "const text = 'что то';"),
+        ("https://example.com/что-то", "https://example.com/что-то"),
+    ] {
+        for source in [input, expected] {
+            let result = full(source);
+            if result != expected {
+                failures.push((source, expected, result));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+    let cfg = Settings {
+        spelling: false,
+        ..Default::default()
+    };
+    assert_eq!(
+        ENGINE.correct("что то", &cfg, Mode::Full, true).text,
+        "Что то"
+    );
+}
+
+#[test]
+#[ignore = "optional engine CPU sample, no windows or input hooks"]
+fn engine_load_sample() {
+    if std::env::var("SLOGA_MEASURE").as_deref() != Ok("1") {
+        return;
+    }
+    use std::time::{Duration, Instant};
+    let app = crate::App::new(None).unwrap();
+    let mut cfg = app.config();
+    cfg.personalize = true;
+    app.set(cfg).unwrap();
+    let cases = [
+        ("ghbdtn rfr ltkf ", "Привет, как дела? "),
+        ("что то не то", "Что-то не то"),
+        ("я думаю что всё получится", "Я думаю, что всё получится"),
+        ("Z nt,z k.,k. ", "Я тебя люблю "),
+        ("превет как дела?", "Привет, как дела?"),
+        ("рщц фку нщг ", "How are you? "),
+        ("из за дождя", "Из-за дождя"),
+        ("кто то пришёл", "Кто-то пришёл"),
+        ("как у тебя дела", "Как у тебя дела?"),
+        ("ну ка покажи", "Ну-ка покажи"),
+    ];
+    let clock = Instant::now();
+    let start = crate::tests::cpu_time();
+    let mut cost = Duration::ZERO;
+    for n in 0..100 {
+        let (raw, expected) = cases[n % cases.len()];
+        let at = Instant::now();
+        let cfg = app.config().for_program("telegram.exe");
+        let actual = app.engine.correct_input(raw, &cfg, Mode::Pause, true, 0);
+        assert_eq!(actual.text, expected);
+        std::hint::black_box(app.engine.suggest(&actual.text, &cfg));
+        cost += at.elapsed();
+        std::thread::sleep(
+            (clock + Duration::from_millis((n + 1) as u64 * 100))
+                .saturating_duration_since(Instant::now()),
+        );
+    }
+    let elapsed = clock.elapsed().as_secs_f64();
+    let cpu = (crate::tests::cpu_time() - start).as_secs_f64();
+    let cores = std::thread::available_parallelism().unwrap().get();
+    eprintln!(
+        "100 checks in {elapsed:.2}s, engine CPU {cpu:.4}s over {cores} logical processors = {:.4}%, mean processing {:.3}ms",
+        cpu * 100. / elapsed / cores as f64,
+        cost.as_secs_f64() * 10.
+    );
+}
+pub(crate) fn cpu_time() -> std::time::Duration {
+    use windows::Win32::{
+        Foundation::FILETIME,
+        System::Threading::{GetCurrentProcess, GetProcessTimes},
+    };
+    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+    unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut created,
+            &mut exited,
+            &mut kernel,
+            &mut user,
+        )
+    }
+    .unwrap();
+    let ticks = |t: FILETIME| ((t.dwHighDateTime as u64) << 32) | t.dwLowDateTime as u64;
+    std::time::Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
+}
 fn full(text: &str) -> String {
     ENGINE
         .correct(text, &Settings::default(), Mode::Full, true)

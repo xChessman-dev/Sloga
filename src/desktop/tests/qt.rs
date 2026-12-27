@@ -38,7 +38,7 @@ def read():
         feed.command.emit(line.strip())
     feed.command.emit('quit')
 threading.Thread(target=read,daemon=True).start()
-QTimer.singleShot(20000,app.quit)
+QTimer.singleShot(40000,app.quit)
 app.exec()
 "#;
 
@@ -80,6 +80,7 @@ fn qt_compose() {
     let Ok(python) = std::env::var("SLOGA_QT_PYTHON") else {
         return;
     };
+    wait_for_idle_desktop();
     let mut child = Command::new(python)
         .args(["-u", "-c", EDITOR])
         .env("PYTHONIOENCODING", "utf-8")
@@ -92,12 +93,19 @@ fn qt_compose() {
     let app = App::new(None).unwrap();
     let mut cfg = app.config();
     cfg.motion = false;
+    cfg.switch_layout = false;
     app.set(cfg).unwrap();
     let _com = TestCom::start();
     let uia: IUIAutomation =
         unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).unwrap() };
     for (input, job, expected) in [
         ("привет ", Job::Boundary, "Привет "),
+        ("что то не то ", Job::Boundary, "Что-то не то "),
+        ("а ну ка покажи", Job::Pause, "А ну-ка покажи"),
+        ("привет кто то есть", Job::Pause, "Привет, кто-то есть"),
+        ("xnj nj yt nj ", Job::Boundary, "Что-то не то "),
+        ("Z nt,z k.,k. ", Job::Boundary, "Я тебя люблю "),
+        ("рщц фку нщг ", Job::Boundary, "How are you "),
         ("ривет ", Job::Boundary, "Привет "),
         ("мы поехал домой ", Job::Boundary, "Мы поехали домой "),
         ("я хочу написат ", Job::Boundary, "Я хочу написать "),
@@ -199,8 +207,12 @@ fn qt_compose() {
     // Exercise the real UI Automation read, write and confirmation path.
     // Time only the interval from a populated field to the verified result.
     if std::env::var("SLOGA_MEASURE").as_deref() == Ok("1") {
+        use crate::tests::cpu_time;
         use crate::timing::Speed;
         let hwnd = qt.focused().unwrap();
+        let start = Instant::now();
+        let cpu = cpu_time();
+        let mut edits = 0;
         for speed in [
             Speed::Adaptive,
             Speed::Fast,
@@ -243,6 +255,7 @@ fn qt_compose() {
                     session
                         .apply_in(&app, &uia, job, TELEGRAM, |_| {})
                         .expect("timed correction");
+                    edits += 1;
                     samples.push(now.elapsed().as_millis());
                     assert_eq!(qt.line(None), fixed);
                 }
@@ -253,6 +266,13 @@ fn qt_compose() {
                 );
             }
         }
+        let elapsed = start.elapsed().as_secs_f64();
+        let processor = (cpu_time() - cpu).as_secs_f64();
+        let cores = std::thread::available_parallelism().unwrap().get();
+        eprintln!(
+            "{edits} replacements in {elapsed:.2}s, engine CPU {processor:.3}s / {cores} logical processors = {:.3}%",
+            processor * 100. / elapsed / cores as f64
+        );
         let mut cfg = app.config();
         cfg.speed = Speed::Adaptive;
         app.set(cfg).unwrap();
