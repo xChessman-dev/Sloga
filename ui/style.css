@@ -344,3 +344,10 @@ summary{cursor:pointer;color:var(--accent)}
 @media(max-height:650px){.shortcut{display:none}}
 @media(max-height:575px){nav{margin-top:15px;gap:3px}}
 @media(max-width:940px){.counters{grid-template-columns:1fr 1fr}.inline-form .primary{padding:0 14px}#app-list .category{flex-basis:138px}}
+
+/* Leave the system buttons clear while longer pages scroll. */
+main{margin-top:42px}
+.top{height:63px;padding-top:0;align-items:flex-start}
+.top h1{line-height:1.15}
+main:has(#coding:not([hidden])) .top{height:clamp(49px,calc(12.5vh - 42px),57px)}
+@media(max-height:680px){.top{height:48px}}
