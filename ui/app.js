@@ -29,9 +29,7 @@ function rows(target,items,apps=false){
      '<button type="button" class="switch" role="switch" aria-label="'+name+'" '+(apps?'data-exe':'data-flag')+'="'+flag+'" aria-checked="false"></button></label>').join('');
 }
 rows('#options',options);
-rows('#app-list',programs,true);
-const codexStatus=$('[data-exe="codex.exe"]').closest('.setting').querySelector('small');
-codexStatus.setAttribute('role','status');
+rows('#general-apps',[['other_apps','Остальные приложения','Monitor','Проверять доступные поля в программах без профиля. Добавьте приложение ниже, чтобы сделать исключение.']]);
 const checkMessages={
  protected:'Поле защищено или формат текста не поддерживается',
  unavailable:'Windows не дала доступ к тексту поля',
@@ -47,6 +45,9 @@ rows('#code-options',[
  ['fix_keywords','Исправлять ключевые слова','SpellCheck','Только явные опечатки в выбранных языках, например retrun → return.']
 ]);
 rows('#settings-list',[
+  ['suggestions','Подсказывать продолжение','Keyboard','Tab принимает подсказку у курсора, Esc скрывает её.'],
+  ['personalize','Обучаться на моём вводе','BookOpen','Хранить на этом ПК отдельные слова, опечатки и пары слов. После трёх повторов Sloga учитывает новое имя или слово.'],
+  ['statistics','Считать статистику','Timer','Считать слова, исправления, отмены и сэкономленные нажатия.'],
   ['learn','Запоминать отмены','BookMarked','После отмены замены слова добавлять его в исключения.'],
   ['motion','Анимации','Sparkles','Блики на стекле и световая волна при исправлении текста.']
 ]);
@@ -92,7 +93,10 @@ function sync(){
     }
   });
   $$('[data-flag]').forEach(el=>el.setAttribute('aria-checked',String(cfg[el.dataset.flag])));
-  $$('[data-exe]').forEach(el=>el.setAttribute('aria-checked',String(!!cfg.apps[el.dataset.exe])));
+  programRows();
+  renderTemplates();
+  if(document.activeElement!==$('#local-model'))$('#local-model').value=cfg.local_model;
+  if(!$('#stats').hidden)stats();
   $('#banner').classList.toggle('paused',!cfg.enabled);
   $('#status').textContent=cfg.enabled?'Включена':'На паузе';
   $('#apply').disabled=!cfg.enabled;
@@ -256,7 +260,7 @@ function syncCoding(){
     row.append(btn,remove);saved.append(row);
   }
 }
-$$('.switch').forEach(el=>el.onclick=()=>{
+$$('.switch[data-flag]').forEach(el=>el.onclick=()=>{
   if(!cfg)return;
   const obj=el.dataset.exe?cfg.apps:cfg,k=el.dataset.exe||el.dataset.flag;
   obj[k]=!obj[k];sync();save();
@@ -284,6 +288,7 @@ $$('nav button').forEach(el=>{
     });
     $('#page-title').textContent=label;$('main').scrollTop=0;
     if(el.dataset.page==='words')renderWords();
+    if(el.dataset.page==='stats')stats();
   }
 });
 $$('[data-win]').forEach(el=>el.onclick=()=>send(el.dataset.win));
@@ -381,6 +386,7 @@ function sweep(oldValue,newValue,reverse=false){
 editor.addEventListener('pointerdown',stopLight);
 editor.addEventListener('scroll',stopLight);
 function invalidate(){
+ hideHint();
  stopLight();
   clearTimeout(pauseTimer);seq++;pending=null;
 }
@@ -440,10 +446,144 @@ document.addEventListener('keyup',e=>{
    shift=false;
  }
 });
+const profiles={general:'Обычный',chat:'Чат',technical:'Технический',formal:'Деловой',programming:'Только код'};
+const checks=new Map();
+let programsKey='';
+function programRows(){
+ const key=JSON.stringify(Object.keys(cfg.apps));
+ if(key!==programsKey){
+   programsKey=key;
+   const known=new Set(programs.map(([exe])=>exe));
+   const extra=Object.keys(cfg.apps).filter(exe=>!known.has(exe));
+   const labels={'ms-teams.exe':'Microsoft Teams','code.exe':'VS Code','librewolf.exe':'LibreWolf','chatgpt.exe':'ChatGPT','whatsapp.exe':'WhatsApp','vk.exe':'ВКонтакте'};
+   const all=[...programs,...extra.map(exe=>[exe,labels[exe]||exe[0].toUpperCase()+exe.slice(1,-4),'AppWindow'])];
+   const box=$('#app-list');box.replaceChildren();
+   for(const [i,[exe,label,symbol,help]] of all.entries()){
+     const row=document.createElement('div');row.className='setting';
+     row.innerHTML='<span class="tile c'+(i%5)+'">'+icon(symbol)+'</span><span class="opt-label"></span><span class="category">'+icon('ChevronDown')+'<select></select></span><button class="switch" type="button" role="switch"></button>';
+     const name=row.querySelector('.opt-label'),status=document.createElement('small');
+     name.textContent=label;name.title=exe;status.setAttribute('role','status');
+     status.textContent=checks.get(exe)||help||exe;name.append(status);
+     const select=row.querySelector('select');select.setAttribute('aria-label','Профиль '+label);
+     for(const [value,title] of Object.entries(profiles))select.add(new Option(title,value));
+     select.onchange=()=>{cfg.profiles[exe]=select.value;save()};
+     const button=row.querySelector('button');button.dataset.exe=exe;button.setAttribute('aria-label',label);
+     button.onclick=()=>{cfg.apps[exe]=!cfg.apps[exe];sync();save()};
+     if(extra.includes(exe) && !defaults.has(exe)){
+       const remove=document.createElement('button');remove.className='icon-btn';remove.innerHTML=icon('Trash2');remove.title='Удалить профиль';
+       remove.onclick=()=>{delete cfg.apps[exe];delete cfg.profiles[exe];sync();save()};row.append(remove);
+     }
+     box.append(row);
+   }
+   filterPrograms();
+ }
+ for(const button of $$('[data-exe]')){
+   const exe=button.dataset.exe;
+   button.closest('.setting').querySelector('select').value=cfg.profiles[exe]||'general';
+   button.setAttribute('aria-checked',String(!!cfg.apps[exe]));
+ }
+}
+const defaults=new Set(['chatgpt.exe','vk.exe','discord.exe','whatsapp.exe','slack.exe','ms-teams.exe','outlook.exe','code.exe','cursor.exe','vivaldi.exe','librewolf.exe','thunderbird.exe']);
+function filterPrograms(){
+ const q=$('#app-query').value.toLowerCase().trim();
+ for(const row of $$('#app-list .setting')){
+   const name=row.querySelector('.opt-label');
+   row.hidden=!name.title.includes(q)&&!name.firstChild.textContent.toLowerCase().includes(q);
+ }
+}
+$('#app-query').oninput=filterPrograms;
+$('#new-app').onsubmit=e=>{
+ e.preventDefault();
+ let name=$('#program').value.trim().toLowerCase();
+ if(!name.endsWith('.exe'))name+='.exe';
+ if(!/^[\p{L}\d._() +\-]+\.exe$/u.test(name)||name.length>96){toast('Укажите только имя файла программы');return;}
+ if(!Object.hasOwn(cfg.apps,name)){cfg.apps[name]=true;sync();save();}
+ $('#app-query').value=name;filterPrograms();e.target.reset();
+};
+$('#startup').onclick=()=>send('startup',{on:$('#startup').getAttribute('aria-checked')!=='true'});
+for(const action of ['export','import'])$('#'+action).onclick=()=>send(action);
+$('#model-form').onsubmit=e=>{
+ e.preventDefault();
+ const name=$('#local-model').value.trim();
+ if(!/^[a-zA-Z0-9._:/\-]*$/.test(name)||/cloud/i.test(name)){toast('Укажите имя локальной модели');return;}
+ cfg.local_model=name;save();toast(name?'Имя модели сохранено':'Модель отключена');
+};
+$('#new-template').onsubmit=e=>{
+ e.preventDefault();
+ const key=$('#trigger').value.trim().toLowerCase(),value=$('#expansion').value.trim();
+ if(!value)return;
+ cfg.templates[key]=value;save();e.target.reset();renderTemplates();
+};
+function renderTemplates(){
+ const list=$('#templates');list.replaceChildren();
+ for(const [key,value] of Object.entries(cfg.templates)){
+   const row=document.createElement('div');row.className='snippet';
+   const edit=document.createElement('button');edit.title='Изменить';edit.innerHTML='<b></b><span></span>';
+   edit.firstChild.textContent=key;edit.lastChild.textContent=value;
+   edit.onclick=()=>{$('#trigger').value=key;$('#expansion').value=value;$('#expansion').focus()};
+   const remove=document.createElement('button');remove.className='icon-btn';remove.innerHTML=icon('Trash2');remove.title='Удалить '+key;
+   remove.onclick=()=>{delete cfg.templates[key];renderTemplates();save()};row.append(edit,remove);list.append(row);
+ }
+}
+function confirmReset(selector,cmd){
+ const button=$(selector),label=button.textContent;
+ button.onclick=()=>{
+  if(button.textContent===label){button.textContent='Подтвердить?';setTimeout(()=>button.textContent=label,3500);return;}
+  button.textContent=label;send(cmd);
+ };
+}
+confirmReset('#reset-stats','resetStats');confirmReset('#reset-memory','resetMemory');
+function stats(){
+ const m=cfg.memory;
+ for(const id of ['typed','changes','saved','undone'])$('#'+id).textContent=m[id].toLocaleString('ru');
+ const chart=$('#chart');
+ const week=Array.from({length:7},(_,i)=>{
+   const date=new Date();date.setDate(date.getDate()+i-6);
+   const id=[date.getFullYear(),date.getMonth()+1,date.getDate()].map(n=>String(n).padStart(2,'0')).join('-');
+   return [date.toLocaleDateString('ru',{weekday:'short'}),m.daily[id]||0];
+ });
+ const max=Math.max(1,...week.map(([,n])=>n));
+ chart.replaceChildren();
+ week.forEach(([label,n],i)=>{
+    const col=document.createElement('div');col.setAttribute('role','listitem');
+    col.innerHTML='<b>'+n+'</b><i></i><span>'+label+'</span>';const bar=col.querySelector('i');
+    bar.style.height=(n?Math.max(6,96*n/max):3)+'px';
+    if(motionOn()&&n)bar.animate([{transform:'scaleY(0)'},{transform:'scaleY(1)'}],{duration:420,delay:i*40,fill:'backwards',easing:'ease-out'});
+    chart.append(col);
+ });
+ const terms=Object.values(m.terms).filter(n=>n>=3).length,pairs=Object.values(m.pairs).filter(n=>n>=2).length;
+ $('#learning').textContent=(cfg.personalize?'Обучение включено. ':'Обучение выключено. ')+'Знакомых слов и имён — '+terms+', частых сочетаний — '+pairs+'. Слов и исключений в словаре — '+Object.keys(cfg.words).length+'.';
+ const typos=$('#typos');typos.replaceChildren();
+ for(const [term,n] of Object.entries(m.typos).sort((a,b)=>b[1]-a[1]).slice(0,8)){
+    const chip=document.createElement('span');chip.textContent=term+' × '+n;typos.append(chip);
+ }
+ if(!typos.childElementCount)typos.textContent='Опечатки появятся после набора с включённым обучением.';
+}
+function hideHint(){$('#hint').hidden=true;}
+function acceptHint(){
+ const btn=$('#hint');
+ if(btn.hidden||editor.value!==btn.original||editor.selectionStart!==editor.value.length||editor.selectionEnd!==editor.value.length)return;
+ const original=editor.value;editor.value+=btn.tail;edits.push({original,text:editor.value,learn:[]});undoButton.disabled=false;
+ hideHint();editor.focus();$('#result').textContent='Дополнено';sweep(original,editor.value);
+}
+$('#hint').onclick=acceptHint;
+editor.addEventListener('keydown',e=>{
+ if(e.key==='Tab'&&!e.shiftKey&&!$('#hint').hidden){e.preventDefault();acceptHint();}
+ if(e.key==='Escape'||e.key.startsWith('Arrow'))hideHint();
+});
+editor.addEventListener('pointerdown',hideHint);
+
 window.receive=msg=>{
+ if(msg.startup!==undefined)$('#startup').setAttribute('aria-checked',String(msg.startup));
+ if(msg.notice){toast(msg.notice);if(msg.restored){invalidate();edits.length=0;kept='';undoButton.disabled=true;}return;}
+ if(msg.stats){cfg.memory=msg.stats;if(!$('#stats').hidden)stats();return;}
  if(msg.check){
    const time=new Date().toLocaleTimeString('ru-RU');
-   codexStatus.textContent=time+' — '+(msg.pasted?'Вставка':'Ввод')+'. '+checkMessages[msg.check];
+   const name=msg.program||'codex.exe',info=time+' — '+(msg.pasted?'Вставка':'Ввод')+'. '+checkMessages[msg.check];
+   checks.set(name,info);
+   const item=$$('[data-exe]').find(el=>el.dataset.exe===name);
+   if(item)item.closest('.setting').querySelector('small').textContent=info;
+   $('#last-check').textContent=name+' — '+info;
    return;
  }
  if(msg.cfg){
@@ -455,10 +595,14 @@ window.receive=msg=>{
  if(!pending||msg.id!==pending.id||editor.value!==pending.original)return;
  const {learn}=msg.result,{original,mode,prefix}=pending,text=prefix+msg.result.text;pending=null;
  if(mode!=='all' && (editor.selectionStart!==original.length||editor.selectionEnd!==original.length))return;
+ if(msg.hint&&mode==='pause'&&cfg.suggestions&&text.length+msg.hint.length<=editor.maxLength){
+   const btn=$('#hint');btn.original=text;btn.tail=msg.hint;btn.textContent=msg.hint+'   ⇥ Tab';btn.hidden=false;
+ }
  if(text===original){
    if(mode==='all'||mode==='paste')$('#result').textContent=edits.at(-1)?.text===text?'Уже исправлено':'Нет правок';
    return;
  }
+ if(mode==='space'&&/(?:^|\s);[\p{L}\d]+\s$/u.test(original))kept=text;
  edits.push({original,text,learn:demo?[]:learn});
  if(edits.length>16)edits.shift();
  editor.value=text;

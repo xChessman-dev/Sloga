@@ -19,6 +19,7 @@
   <button data-page="words" data-i="BookOpen">Мой словарь</button>
   <button data-page="apps" data-i="AppWindow">Приложения</button>
   <button data-page="coding" data-i="CodeXml">Кодинг</button>
+  <button data-page="stats"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M7.5 16v-4M12 16V7m4.5 9v-6"/></svg>Статистика</button>
   <button data-page="settings" data-i="Settings2">Настройки</button>
  </nav>
  <div class="aside-foot">
@@ -49,6 +50,7 @@
      <textarea id="editor" maxlength="1600" spellcheck="false" autocorrect="off" autocomplete="off" placeholder="Напишите фразу с опечатками…" aria-label="Проверка автокоррекции">ривет саша я сгодня хочу написат письмо</textarea>
      <div class="caption"><span role="status" id="result">Пример</span><button id="clear" class="link">Очистить</button></div>
     </div>
+    <button id="hint" hidden type="button"></button>
     <div class="actions">
      <button id="apply" class="primary" data-i="WandSparkles">Исправить</button>
      <button class="icon-btn" id="undo" aria-label="Отменить исправление" title="Отменить (Shift + Shift)" data-i="Undo2" disabled></button>
@@ -67,6 +69,16 @@
     <button class="primary" data-i="Plus">Добавить</button>
    </form>
   </article>
+  <article class="glass panel">
+   <h2>Сокращения</h2>
+   <p>Поставьте пробел после сокращения. Подстановка {дата} вставит сегодняшнюю дату.</p>
+   <form id="new-template" class="inline-form">
+    <input required maxlength="24" id="trigger" placeholder=";почта" aria-label="Сокращение с точкой с запятой" pattern=";[а-яА-ЯёЁa-zA-Z0-9]+" title="Начните с точки с запятой, затем буквы или цифры">
+    <input required maxlength="140" id="expansion" placeholder="Текст для вставки" aria-label="Текст для вставки">
+    <button class="primary" data-i="Plus">Добавить</button>
+   </form>
+   <div id="templates"></div>
+  </article>
   <article class="glass panel list-panel">
    <div class="list-title"><h2 id="word-count">Словарь</h2><label class="search" data-i="Search"><input type="search" id="query" placeholder="Поиск" aria-label="Поиск по словарю"></label></div>
    <div id="entries"></div>
@@ -75,7 +87,14 @@
  <section class="view" id="apps" hidden>
   <article class="glass panel">
    <h2>Где исправлять текст</h2>
-   <p>Для ВКонтакте и других сайтов включите нужный браузер. Работают поля, где Windows даёт доступ к тексту и курсору. Поля паролей пропускаются.</p>
+   <p>В браузере один профиль действует для всех сайтов. Sloga проверяет доступные для редактирования поля Windows и пропускает поля паролей.</p>
+   <div id="general-apps"></div>
+   <form id="new-app" class="inline-form"><input id="program" required maxlength="96" placeholder="Имя программы, например signal.exe" aria-label="Имя программы"><button class="primary" data-i="Plus">Добавить</button></form>
+   <p class="note" id="last-check" role="status">При вводе здесь появится результат последней проверки.</p>
+  </article>
+  <article class="glass panel">
+   <div class="list-title"><h2>Профили</h2><label class="search" data-i="Search"><input type="search" id="app-query" placeholder="Найти приложение" aria-label="Найти приложение"></label></div>
+   <p>В чате сохраняется сленг. Деловой профиль раскрывает сокращения. Технический защищает код, а профиль «Только код» проверяет ключевые слова.</p>
    <div id="app-list"></div>
   </article>
  </section>
@@ -108,6 +127,24 @@
    </form>
   </article>
  </section>
+ <section class="view" id="stats" hidden>
+  <article class="glass panel">
+   <div class="list-title"><h2>С начала наблюдений</h2><button class="quiet" id="reset-stats">Сбросить</button></div>
+   <div class="counters">
+    <div><b id="typed">0</b>Слов при наборе</div><div><b id="changes">0</b>Исправлений</div>
+    <div><b id="saved">0</b>Сэкономлено нажатий</div><div><b id="undone">0</b>Отмен</div>
+   </div>
+   <p>Слова считаются по пробелам в проверенных полях. Экономия учитывает принятые подсказки и сокращения.</p>
+  </article>
+  <article class="glass panel">
+   <h2>Исправления за неделю</h2>
+   <div id="chart" role="list"></div>
+  </article>
+  <article class="glass panel">
+   <div class="list-title"><h2>Личный опыт</h2><button id="reset-memory" class="quiet">Очистить обучение</button></div>
+   <p id="learning"></p><h3>Частые опечатки</h3><div id="typos"></div>
+  </article>
+ </section>
  <section class="view" id="settings" hidden>
   <article class="glass panel levels">
    <div class="appearance">
@@ -128,17 +165,30 @@
    <p id="level-help" role="status"></p>
   </article>
   <article class="glass panel">
-   <h2>Ввод и поведение</h2>
+   <h2>Запуск и ввод</h2>
+   <label class="setting startup"><span class="tile c0" data-i="Power"></span><span class="opt-label">Запускать вместе с Windows<small>Открывать Sloga в трее при входе в систему.</small></span><button type="button" class="switch" id="startup" role="switch" aria-label="Запускать вместе с Windows" aria-checked="false"></button></label>
    <div class="timing"><label for="telegram_delay">Пауза в Telegram Desktop</label><output id="telegram_delay-value" for="telegram_delay"></output></div>
    <input type="range" min="200" max="1500" step="50" id="telegram_delay">
    <div class="timing"><label for="delay">Пауза в остальных приложениях</label><output id="delay-value" for="delay"></output></div>
    <input type="range" min="400" max="2000" step="50" id="delay">
    <div id="settings-list"></div>
-   <div class="note"><b>Shift + Shift</b> отменяет последнюю правку. Нажмите Shift дважды подряд, не удерживая другие клавиши.</div>
+   <div class="note shortcuts"><div><b>Shift + Shift</b> Отменить правку</div><div><b>Ctrl + Alt + P</b> Поставить на паузу или продолжить</div><div><b>Ctrl + Alt + Пробел</b> Открыть меню выделенного текста</div></div>
   </article>
-  <article class="glass panel about"><div class="list-title"><h2>Sloga <small>0.6.2</small></h2><button id="exit" class="quiet" data-i="Power">Выйти из Sloga</button></div>
-   <p>Словари и нейросети работают на компьютере без интернета. Sloga сохраняет настройки и личный словарь. Тексты сообщений на диск не записываются.</p>
-   <details><summary>Словари и лицензии</summary>
+  <article class="glass panel">
+   <h2>Перенос на другой компьютер</h2>
+   <p>Сохраните словарь, обучение, шаблоны, статистику и настройки в один файл JSON. На другом ПК выберите «Импортировать». Автозагрузка настраивается отдельно.</p>
+   <div class="transfer"><button class="primary" id="export" data-i="FileText">Экспортировать</button><button class="quiet" id="import" data-i="ArrowRight">Импортировать</button></div>
+   <p>Файл содержит личные данные в открытом виде. Храните его в безопасном месте.</p>
+  </article>
+  <article class="glass panel">
+   <h2>Локальная модель</h2>
+   <p>Встроенные модели уже проверяют запятые и окончания. Для переписывания выделенного текста можно подключить установленную модель Ollama. Фрагмент передаётся локальной службе только по кнопке в меню выделения.</p>
+   <form class="inline-form" id="model-form"><input id="local-model" aria-label="Имя локальной модели Ollama" placeholder="Имя модели в Ollama" maxlength="96" spellcheck="false"><button class="quiet">Сохранить</button></form>
+   <p>Оставьте поле пустым, чтобы отключить подключение. После импорта проверьте наличие модели на новом ПК.</p>
+  </article>
+  <article class="glass panel about"><div class="list-title"><h2>Sloga <small>0.7.0</small></h2><button id="exit" class="quiet" data-i="Power">Выйти из Sloga</button></div>
+   <p>Встроенные словари и модели работают без интернета. При включённом обучении Sloga сохраняет отдельные слова, опечатки и пары слов. Полные переписки не сохраняются.</p>
+   <details class="licenses"><summary><span data-i="BookOpen"></span>Словари и лицензии<span data-i="ChevronDown"></span></summary>
    <p>Отфильтрованные списки RU и EN из wordfreq 3.1.1, Robyn Speer, https://github.com/rspeer/wordfreq/. Производные данные распространяются на условиях CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/. Источники включают Wikipedia, Google Books Ngrams, Leeds Internet Corpus, ParaCrawl, OPUS OpenSubtitles 2018 (OpenSubtitles.org) и свободно доступные данные SUBTLEX, Marc Brysbaert и соавторы.</p>
    <p>Таблица словоформ создана по словарю OpenCorpora (https://opencorpora.org, pymorphy3-dicts-ru 2.4.417150.4580142) и разметке UD English EWT. Данные и производные модели распространяются на условиях CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/.</p>
    <p>Контекстные модели обучены на разметке Universal Dependencies r2.16. UD Russian GSD — Google, R. McDonald, V. Nikolaev, O. Lyashevskaya, https://github.com/UniversalDependencies/UD_Russian-GSD. UD English EWT — © 2013–2021 The Board of Trustees of the Leland Stanford Junior University, https://github.com/UniversalDependencies/UD_English-EWT.</p>
