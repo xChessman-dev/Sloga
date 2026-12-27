@@ -64,7 +64,10 @@ fn catalog_and_author_link() {
                          document.getElementById('select-all').click();
                          document.getElementById('clear-filters').click();
                          document.getElementById('select-all').click();
-                         window.ipc.postMessage(JSON.stringify({href:author.href,queries}));
+                         window.ipc.postMessage(JSON.stringify({
+                            href:author.href,credit:author.textContent,icons:author.querySelectorAll('svg,img').length,
+                            category:getComputedStyle(document.getElementById('category')).appearance,queries
+                         }));
                        })()
                     "#).unwrap();
                 }
@@ -77,6 +80,9 @@ fn catalog_and_author_link() {
     let report = report.expect("UI did not respond");
     assert!(author);
     assert_eq!(report["href"], "https://t.me/xchessman");
+    assert_eq!(report["credit"], "by xChessman");
+    assert_eq!(report["icons"], 0);
+    assert_eq!(report["category"], "base-select");
     assert_eq!(
         report["queries"],
         serde_json::json!([["python"], ["cpp"], ["python"], ["rust"], ["csharp"], []])
