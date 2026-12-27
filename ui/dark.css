@@ -21,7 +21,7 @@
 [data-theme=dark] nav button,[data-theme=dark] #author{color:#d7e5ff}
 [data-theme=dark] nav button[aria-current],[data-theme=dark] #author:hover{color:#fff}
 [data-theme=dark] nav button[aria-current] svg{color:#a7d6ff}
-[data-theme=dark] #pill,[data-theme=dark] :is(#themes,#levels) span{
+[data-theme=dark] #pill,[data-theme=dark] :is(#themes,#levels,#speeds) span{
  background:linear-gradient(137deg,#759ee660,#446bd44a 58%,#8cb3ff43);
  border-color:#d6e8ff72 #aacaff4d #accaff63 #d4e5ff55;
  box-shadow:inset 0 1px 1px #eef6ff40,inset -1px -1px 3px #deefff1c,0 3px 14px #000a2f50
@@ -62,9 +62,9 @@
 [data-theme=dark] #open-level,[data-theme=dark] .show-selected{color:var(--accent)}
 [data-theme=dark] #open-level:hover,[data-theme=dark] .quiet:hover,[data-theme=dark] #undo:hover:not(:disabled),
 [data-theme=dark] .stack-btn:hover,[data-theme=dark] .show-selected:hover,[data-theme=dark] [data-tech]:hover{background:#dcecff24}
-[data-theme=dark] :is(#themes,#levels){background:#030a204d;box-shadow:var(--inset)}
-[data-theme=dark] :is(#themes,#levels) button{color:#c6d5f1}
-[data-theme=dark] :is(#themes,#levels) button:is([aria-pressed=true],:hover){color:white}
+[data-theme=dark] :is(#themes,#levels,#speeds){background:#030a204d;box-shadow:var(--inset)}
+[data-theme=dark] :is(#themes,#levels,#speeds) button{color:#c6d5f1}
+[data-theme=dark] :is(#themes,#levels,#speeds) button:is([aria-pressed=true],:hover){color:white}
 [data-theme=dark] #themes [aria-pressed=true] .ico{color:#bedbff;fill:#bedbff3a}
 [data-theme=dark] #level-help,[data-theme=dark] #stack-note,[data-theme=dark] .coding-flags .opt-label small{color:var(--secondary)}
 [data-theme=dark] .paper,[data-theme=dark] input:not([type=range]),[data-theme=dark] .filters .search input,[data-theme=dark] .category select{

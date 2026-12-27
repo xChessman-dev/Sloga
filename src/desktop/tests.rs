@@ -75,6 +75,95 @@ fn codex_message_field_only() {
     );
 }
 #[test]
+fn stale_requests_do_not_wait_for_text_provider_retries() {
+    let stale = GENERATION.load(Ordering::Relaxed).wrapping_add(1);
+    assert!(!draft::wait_for(HWND::default(), stale, || panic!(
+        "stale provider call"
+    )));
+}
+#[test]
+fn input_cadence_changes_deadlines_without_leaking_between_windows() {
+    use crate::timing::Speed;
+    let timing = Timing {
+        speed: Speed::Adaptive,
+        telegram: false,
+        manual: 850,
+    };
+    let mut session = Session::default();
+    let mut now = Instant::now();
+    for stamp in 1..=12 {
+        now += Duration::from_millis(32);
+        session.signal(
+            Signal {
+                action: Action::Edit,
+                hwnd: 10,
+                stamp,
+                now,
+            },
+            timing,
+        );
+    }
+    let due = |ms| now + Duration::from_millis(ms);
+    assert_eq!(session.pending.unwrap().0, due(150));
+    session.signal(
+        Signal {
+            action: Action::Space,
+            hwnd: 10,
+            stamp: 13,
+            now: due(35),
+        },
+        timing,
+    );
+    let (at, job) = session.pending.take().unwrap();
+    assert!(matches!(job, Job::Boundary));
+    assert_eq!(at, due(40));
+    session.follow_up(job);
+    assert_eq!(session.pending.unwrap().0, due(185));
+    session.signal(
+        Signal {
+            action: Action::PossibleEnd,
+            hwnd: 10,
+            stamp: 14,
+            now: due(70),
+        },
+        timing,
+    );
+    assert!(matches!(session.pending, Some((_, Job::Ending))));
+    assert_eq!(session.pending.unwrap().0, due(100));
+    session.signal(
+        Signal {
+            action: Action::Edit,
+            hwnd: 10,
+            stamp: 15,
+            now: due(85),
+        },
+        timing,
+    );
+    assert!(matches!(session.pending, Some((_, Job::Pause))));
+    assert_eq!(session.pending.unwrap().0, due(235));
+    session.signal(
+        Signal {
+            action: Action::Edit,
+            hwnd: 11,
+            stamp: 16,
+            now: due(100),
+        },
+        timing,
+    );
+    assert_eq!(session.pending.unwrap().0, due(320));
+    session.signal(
+        Signal {
+            action: Action::Reset,
+            hwnd: 11,
+            stamp: 17,
+            now: due(110),
+        },
+        timing,
+    );
+    assert!(session.pending.is_none());
+}
+
+#[test]
 fn paste_debounces_and_does_not_follow_the_user_into_other_fields() {
     let mut session = Session::default();
     let mut stamp = 0;
@@ -87,7 +176,11 @@ fn paste_debounces_and_does_not_follow_the_user_into_other_fields() {
                 stamp,
                 now: Instant::now(),
             },
-            350,
+            Timing {
+                speed: crate::timing::Speed::Manual,
+                telegram: true,
+                manual: 350,
+            },
         )
     };
     send(&mut session, 12, Action::Paste);
@@ -251,7 +344,11 @@ fn shift_twice_only_without_other_keys() {
                 stamp: 1,
                 now,
             },
-            850,
+            Timing {
+                speed: crate::timing::Speed::Manual,
+                telegram: false,
+                manual: 850,
+            },
         );
     }
     assert!(matches!(session.pending, Some((_, Job::Pause))));
@@ -264,7 +361,11 @@ fn shift_twice_only_without_other_keys() {
                 stamp: 1,
                 now,
             },
-            850,
+            Timing {
+                speed: crate::timing::Speed::Manual,
+                telegram: false,
+                manual: 850,
+            },
         );
     }
     assert!(matches!(session.pending, Some((_, Job::Undo))));
@@ -275,7 +376,11 @@ fn shift_twice_only_without_other_keys() {
             stamp: 1,
             now,
         },
-        850,
+        Timing {
+            speed: crate::timing::Speed::Manual,
+            telegram: false,
+            manual: 850,
+        },
     );
     assert_eq!(session.count, 0);
     assert!(session.pending.is_none());
@@ -434,7 +539,11 @@ fn webview_edit_and_undo() {
                 stamp: 0,
                 now: Instant::now(),
             },
-            350,
+            Timing {
+                speed: crate::timing::Speed::Manual,
+                telegram: true,
+                manual: 350,
+            },
         );
         let (_, job) = session.pending.take().unwrap();
         assert!(job == Job::Paste);

@@ -5,7 +5,7 @@
  const currentSky=()=>document.querySelector(dark()?'.sky.night':'.sky:not(.night)');
  let sky=currentSky();
  const gl=canvas.getContext('webgl2',{alpha:true,antialias:false,depth:false,stencil:false,powerPreference:'low-power'});
- const nav=document.querySelector('#pill'),mode=document.querySelector('#levels span'),theme=document.querySelector('#themes span');
+ const nav=document.querySelector('#pill'),mode=document.querySelector('#levels span'),theme=document.querySelector('#themes span'),speed=document.querySelector('#speeds span');
  const springs=new Map();
  let frame=0,last=0,until=0,ready=false,program,loc;
  const light={x:0,y:0,tx:0,ty:0,energy:0,target:0};
@@ -31,7 +31,7 @@
    if(!animate||!active()){s.value=value;s.velocity=0;place(el,s);}
    schedule();
  }
- for(const el of [nav,mode,theme])aim(el,Number(el.dataset.destination??(el===mode||el===theme&&dark()?1:0)),false);
+ for(const el of [nav,mode,theme,speed])aim(el,Number(el.dataset.destination??(el===mode||el===theme&&dark()?1:0)),false);
  window.addEventListener('sloga-lens',e=>aim(e.detail.element,e.detail.value,e.detail.animate));
  // Closed-form response of a damped spring. Changes of target retain velocity;
  // the travel distance is independent of the display refresh rate.
@@ -93,7 +93,7 @@
  document.querySelector('nav').addEventListener('click',()=>schedule(active()?480:0));
  window.addEventListener('resize',()=>schedule());
  const observer=new ResizeObserver(()=>schedule());
- const panes=[...document.querySelectorAll('aside, #pill, .shortcut, .glass, #levels span, #themes span')];
+ const panes=[...document.querySelectorAll('aside, #pill, .shortcut, .glass, #levels span, #themes span, #speeds span')];
  for(const el of panes)observer.observe(el);
  new MutationObserver(()=>{if(!active())reset();}).observe(document.body,{attributes:true,attributeFilter:['class']});
  if(!gl)return;
@@ -223,7 +223,7 @@
    for(const el of panes){
      const r=el.getBoundingClientRect();
      if(!r.width||r.bottom<0||r.top>h)continue;
-     const small=el===nav||el===mode||el===theme;
+     const small=el===nav||el===mode||el===theme||el===speed;
      gl.scissor(Math.floor(r.x*ratio),Math.floor(height-r.bottom*ratio),Math.ceil(r.width*ratio)+1,Math.ceil(r.height*ratio)+1);
      gl.uniform4f(loc.box,r.x,r.y,r.width,r.height);
      gl.uniform1f(loc.radius,parseFloat(getComputedStyle(el).borderTopLeftRadius)||0);

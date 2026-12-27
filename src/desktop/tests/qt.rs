@@ -169,6 +169,94 @@ fn qt_compose() {
             .expect("Qt undo failed");
         assert_eq!(qt.line(None), input, "Qt undo: {input}");
     }
+    // A shifted key is a timing hint. The actual punctuation must come from Qt.
+    {
+        let hwnd = qt.focused().unwrap();
+        qt.line(Some("превет "));
+        let mut session = Session::default();
+        let now = Instant::now();
+        session.signal(
+            Signal {
+                action: Action::PossibleEnd,
+                hwnd: hwnd.0 as isize,
+                stamp: 0,
+                now,
+            },
+            app.state(true).1,
+        );
+        let (_, job) = session.pending.take().unwrap();
+        assert!(
+            session
+                .apply_in(&app, &uia, job, TELEGRAM, |_| {})
+                .is_none()
+        );
+        assert_eq!(qt.line(None), "превет ");
+        session.follow_up(job);
+        let (due, job) = session.pending.take().unwrap();
+        assert!(matches!(job, Job::Pause));
+        assert_eq!(due.duration_since(now).as_millis(), 180);
+    }
+    // Exercise the real UI Automation read, write and confirmation path.
+    // Time only the interval from a populated field to the verified result.
+    if std::env::var("SLOGA_MEASURE").as_deref() == Ok("1") {
+        use crate::timing::Speed;
+        let hwnd = qt.focused().unwrap();
+        for speed in [
+            Speed::Adaptive,
+            Speed::Fast,
+            Speed::Instant,
+            Speed::Calm,
+            Speed::Manual,
+        ] {
+            let mut cfg = app.config();
+            cfg.speed = speed;
+            app.set(cfg).unwrap();
+            let timing = app.state(true).1;
+            for (action, raw, fixed) in [
+                (Action::Space, "превет ", "Привет "),
+                (Action::PossibleEnd, "превет как дела?", "Привет, как дела?"),
+                (
+                    Action::Edit,
+                    "я думаю что всё получится",
+                    "Я думаю, что всё получится",
+                ),
+            ] {
+                let mut samples = Vec::new();
+                let mut planned = 0;
+                for _ in 0..5 {
+                    assert_eq!(qt.focused(), Some(hwnd));
+                    qt.line(Some(raw));
+                    let mut session = Session::default();
+                    let now = Instant::now();
+                    session.signal(
+                        Signal {
+                            action,
+                            hwnd: hwnd.0 as isize,
+                            stamp: 0,
+                            now,
+                        },
+                        timing,
+                    );
+                    let (at, job) = session.pending.take().unwrap();
+                    planned = at.duration_since(now).as_millis();
+                    std::thread::sleep(at.saturating_duration_since(Instant::now()));
+                    session
+                        .apply_in(&app, &uia, job, TELEGRAM, |_| {})
+                        .expect("timed correction");
+                    samples.push(now.elapsed().as_millis());
+                    assert_eq!(qt.line(None), fixed);
+                }
+                samples.sort_unstable();
+                eprintln!(
+                    "{speed:?} {action:?} scheduled={planned}ms median={}ms",
+                    samples[2]
+                );
+            }
+        }
+        let mut cfg = app.config();
+        cfg.speed = Speed::Adaptive;
+        app.set(cfg).unwrap();
+    }
     // Consecutive edits in one draft, followed by two Shift taps.
     let hwnd = qt.focused().unwrap();
     let mut session = Session::default();

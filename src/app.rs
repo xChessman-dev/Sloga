@@ -1,4 +1,5 @@
 use crate::engine::{Activity, Engine, Settings, valid_app};
+use crate::timing::Timing;
 use std::{
     fs,
     path::PathBuf,
@@ -46,17 +47,30 @@ impl App {
     pub fn config(&self) -> Settings {
         self.settings.read().unwrap().clone()
     }
-    pub fn state(&self, telegram: bool) -> (bool, u64) {
+    pub fn state(&self, telegram: bool) -> (bool, Timing) {
         let s = self.settings.read().unwrap();
         let delay = if telegram {
-            s.telegram_delay.clamp(200, 1500)
+            s.telegram_delay.clamp(50, 1500)
         } else {
-            s.delay.clamp(400, 2000)
+            s.delay.clamp(50, 2000)
         };
-        (s.enabled, delay)
+        (
+            s.enabled,
+            Timing {
+                speed: s.speed,
+                telegram,
+                manual: delay,
+            },
+        )
+    }
+    pub fn allows(&self, name: &str) -> bool {
+        self.settings.read().unwrap().allows(name)
     }
     pub fn enabled(&self) -> bool {
         self.settings.read().unwrap().enabled
+    }
+    pub fn memory(&self) -> crate::engine::Memory {
+        self.settings.read().unwrap().memory.clone()
     }
     pub fn record(&self, activity: Activity) {
         self.settings.write().unwrap().record(activity);
@@ -90,8 +104,8 @@ impl App {
         if !valid(&cfg) {
             return Err(invalid());
         }
-        cfg.delay = cfg.delay.clamp(400, 2000);
-        cfg.telegram_delay = cfg.telegram_delay.clamp(200, 1500);
+        cfg.delay = cfg.delay.clamp(50, 2000);
+        cfg.telegram_delay = cfg.telegram_delay.clamp(50, 1500);
         for (name, on) in Settings::default().apps {
             cfg.apps.entry(name).or_insert(on);
         }

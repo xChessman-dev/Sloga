@@ -107,12 +107,25 @@ nav button:not([aria-current]):hover .ico{transform:translateX(1px) scale(1.045)
 .appearance{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:18px;padding-bottom:18px;border-bottom:1px solid var(--line)}
 #themes{--count:2;width:clamp(290px,49%,355px)}
 #themes .ico{width:18px;height:18px}
+#speeds{--count:5;margin-top:16px}
+#speed-help{font-size:14px;line-height:1.55}
+#speed-values{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:17px 0 0;padding:16px 0 0;border-top:1px solid var(--line);gap:10px}
+#speed-values dt{font-size:13px;font-weight:500;color:var(--secondary)}
+#speed-values dd{font-size:18px;font-weight:630;letter-spacing:-.3px;font-variant-numeric:tabular-nums;margin:4px 0 0}
+#manual-delays .timing{margin-top:16px}
+#manual-delays input:last-child{margin-bottom:0}
+@media(max-width:980px){
+ #speed-values dt{font-size:12px}
+ #speed-values dd{font-size:16px}
+ #speeds button{font-size:13px}
+}
+@media(max-width:800px){#speed-values{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #levels{--count:3;margin-top:16px}
-:is(#themes,#levels){position:relative;display:grid;grid-template-columns:repeat(var(--count),minmax(0,1fr));border-radius:17px;background:#4363b316;box-shadow:inset 0 1px 3px #3445a320;padding:4px}
-:is(#themes,#levels) span{position:absolute;inset:4px auto 4px 4px;width:calc((100% - 8px)/var(--count));border:1px solid white;border-radius:14px;background:linear-gradient(125deg,#fffffff5,#ffffffa3);box-shadow:0 3px 9px #29498c20,inset 0 2px 4px #fff;pointer-events:none}
-:is(#themes,#levels) button{position:relative;min-height:44px;border-radius:13px;font-size:clamp(13px,1.45vw,15px);font-weight:550}
-:is(#themes,#levels) button[aria-pressed=true]{color:var(--accent);font-weight:650}
-:is(#themes,#levels) button:hover{color:var(--accent)}
+:is(#themes,#levels,#speeds){position:relative;display:grid;grid-template-columns:repeat(var(--count),minmax(0,1fr));border-radius:17px;background:#4363b316;box-shadow:inset 0 1px 3px #3445a320;padding:4px}
+:is(#themes,#levels,#speeds) span{position:absolute;inset:4px auto 4px 4px;width:calc((100% - 8px)/var(--count));border:1px solid white;border-radius:14px;background:linear-gradient(125deg,#fffffff5,#ffffffa3);box-shadow:0 3px 9px #29498c20,inset 0 2px 4px #fff;pointer-events:none}
+:is(#themes,#levels,#speeds) button{position:relative;min-height:44px;border-radius:13px;font-size:clamp(13px,1.45vw,15px);font-weight:550}
+:is(#themes,#levels,#speeds) button[aria-pressed=true]{color:var(--accent);font-weight:650}
+:is(#themes,#levels,#speeds) button:hover{color:var(--accent)}
 #level-help{font-size:14px;color:#344464}
 .icon-btn{height:42px;width:42px;color:var(--secondary);border-radius:13px}
 #shuffle{margin-right:-9px}
@@ -276,10 +289,10 @@ summary{cursor:pointer;color:var(--accent)}
 .liquid .hero:before{opacity:.42}
 .liquid .hero:after{opacity:.32}
 .liquid .panel{background:linear-gradient(138deg,#ffffff94,#faffff6b 64%,#f6faff80)}
-.liquid #pill,.liquid :is(#themes,#levels) span,.liquid .shortcut{background:linear-gradient(140deg,#ffffffbe 0%,#f8fcff50 59%,#ffffff94 93%);border-color:#fff9;box-shadow:inset 0 1px 2px #fff,inset 0 -1px 3px #ffffffc0,inset -2px -2px 5px #5f81ae20,0 4px 13px #34489521,0 1px 2px #36578718}
-.liquid :is(#themes,#levels) span{background:linear-gradient(155deg,#ffffffd1,#ffffff70 65%,#f9fcffdb)}
+.liquid #pill,.liquid :is(#themes,#levels,#speeds) span,.liquid .shortcut{background:linear-gradient(140deg,#ffffffbe 0%,#f8fcff50 59%,#ffffff94 93%);border-color:#fff9;box-shadow:inset 0 1px 2px #fff,inset 0 -1px 3px #ffffffc0,inset -2px -2px 5px #5f81ae20,0 4px 13px #34489521,0 1px 2px #36578718}
+.liquid :is(#themes,#levels,#speeds) span{background:linear-gradient(155deg,#ffffffd1,#ffffff70 65%,#f9fcffdb)}
 .liquid .shortcut{background:linear-gradient(145deg,#ffffff92,#f5fcff39 60%,#ffffff7c)}
-.liquid #pill:before,.liquid :is(#themes,#levels) span:before,.primary:before,.tile:before{content:"";position:absolute;inset:1px 12% auto;height:1px;background:linear-gradient(90deg,transparent,#fff,transparent);pointer-events:none}
+.liquid #pill:before,.liquid :is(#themes,#levels,#speeds) span:before,.primary:before,.tile:before{content:"";position:absolute;inset:1px 12% auto;height:1px;background:linear-gradient(90deg,transparent,#fff,transparent);pointer-events:none}
 .primary,.tile{position:relative;overflow:hidden}
 .primary:after{content:"";position:absolute;inset:-40% -50%;background:linear-gradient(110deg,transparent 36%,#ffffff55 51%,transparent 66%);transform:translateX(-80%);pointer-events:none}
 .primary:not(:disabled):hover:after{transform:translateX(80%);transition:transform .74s var(--curve)}

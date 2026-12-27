@@ -78,12 +78,18 @@ fn catalog_and_author_link() {
                          openPage('stats');
                          const bars=document.querySelectorAll('#chart i').length;
                          openPage('settings');
+                         const speeds=['instant','fast','calm','manual','adaptive'].map(speed=>{
+                           document.querySelector('[data-speed="'+speed+'"]').click();
+                           const panel=document.getElementById('manual-delays');
+                           const active=document.querySelector('[data-speed][aria-pressed=true]').dataset.speed;
+                           return [active,panel.hidden,document.getElementById(panel.hidden?'speed-other':'delay-value').textContent];
+                         });
                          const marker=getComputedStyle(document.querySelector('summary')).listStyleType;
                          const startup=document.querySelector('#startup').getAttribute('aria-checked');
                          openPage('apps');
                          const profile=document.querySelector('[data-exe="telegram.exe"]').closest('.setting').querySelector('select').value;
                          openPage('home');
-                         window.testReport={bars,marker,startup,profile,
+                         window.testReport={speeds,bars,marker,startup,profile,
                             href:author.href,credit:author.textContent,icons:author.querySelectorAll('svg,img').length,
                             status:document.querySelector('#app-list [role=status]').textContent,
                             category:getComputedStyle(document.getElementById('category')).appearance,queries,looks
@@ -143,8 +149,18 @@ fn catalog_and_author_link() {
             ["light", "light", false, true]
         ])
     );
-    assert_eq!(saved.len(), 5);
-    assert_eq!(themes[3..], [Theme::Dark, Theme::Light]);
+    assert_eq!(saved.len(), 10);
+    assert_eq!(
+        report["speeds"],
+        serde_json::json!([
+            ["instant", true, "90 мс"],
+            ["fast", true, "220 мс"],
+            ["calm", true, "800 мс"],
+            ["manual", false, "850 мс"],
+            ["adaptive", true, "150–470 мс"]
+        ])
+    );
+    assert_eq!(themes[3..5], [Theme::Dark, Theme::Light]);
     assert!(saved[0].contains(&Language::Python) && saved[0].contains(&Language::Laravel));
     assert!(saved[1].contains(&Language::Swift) && saved[1].contains(&Language::Python));
     assert_eq!(saved[2].len(), CATALOG.len());
@@ -587,6 +603,7 @@ fn chat_boundaries_and_partial_words() {
 #[test]
 fn older_settings_keep_user_preferences() {
     let cfg: Settings = serde_json::from_str(r#"{"delay":1200,"words":{"првет":""}}"#).unwrap();
+    assert_eq!(cfg.speed, crate::timing::Speed::Adaptive);
     assert_eq!(cfg.delay, 1200);
     assert_eq!(cfg.telegram_delay, 350);
     assert_eq!(cfg.theme, Theme::Light);
@@ -676,11 +693,19 @@ fn persists_preferences_and_only_explicit_words() {
     cfg.words.insert("ларка".into(), String::new());
     cfg.words.insert("тк".into(), "так как".into());
     app.set(cfg.clone()).unwrap();
-    cfg.delay = 1000;
+    cfg.speed = crate::timing::Speed::Manual;
+    cfg.telegram_delay = 80;
+    cfg.delay = 110;
     cfg.theme = Theme::Dark;
     app.set(cfg.clone()).unwrap();
     let restored = App::new(Some(path.clone())).unwrap();
     assert_eq!(cfg, restored.config());
+    assert_eq!(restored.state(true).1.delays(80).pause, 80);
+    assert_eq!(restored.state(false).1.delays(80).pause, 110);
+    assert_eq!(
+        crate::app::unpack(&crate::app::pack(&cfg).unwrap()).unwrap(),
+        cfg
+    );
     let page = crate::page_html(restored.config().theme).unwrap();
     assert!(page.contains(r#"<html lang="ru" data-theme="dark">"#));
     std::fs::remove_file(path).unwrap();

@@ -5,6 +5,7 @@ mod engine;
 mod palette;
 #[cfg(test)]
 mod tests;
+mod timing;
 mod windows_settings;
 
 use app::App;
@@ -120,6 +121,7 @@ fn page_html(theme: Theme) -> serde_json::Result<String> {
         .replace("<!--LOGO-->", include_str!("../assets/logo.svg"))
         .replace("<!--KEYS-->", include_str!("../ui/keys.svg"))
         .replace("/*APP*/", include_str!("../ui/app.js"))
+        .replace("/*TIMING*/", &serde_json::to_string(&timing::catalog())?)
         .replace("/*CATALOG*/", &serde_json::to_string(engine::CATALOG)?);
     Ok(html)
 }
@@ -253,6 +255,23 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
             TaoEvent::UserEvent(action) => action,
             _ => return,
         };
+        // Frequent notifications should not clone the full personal dictionary.
+        match action {
+            Event::Activity(a)=>{
+                app.record(a);
+                if flush_at.is_none(){flush_at=Some(Instant::now()+Duration::from_secs(15));}
+                *flow=ControlFlow::WaitUntil(flush_at.unwrap());
+                if ready && window.is_visible(){send(serde_json::json!({"stats":app.memory()}));}
+                return;
+            }
+            Event::Check(name,status, pasted) => {
+                if ready {
+                    send(serde_json::json!({"program":name,"check":status,"pasted":pasted}));
+                }
+                return;
+            }
+            _=>{}
+        }
         let mut cfg = app.config();
         let mut changed = false;
         match action {
@@ -266,14 +285,7 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
                 window.set_focus();
             }
             Event::Unavailable => available = false,
-            Event::Palette(_)|Event::PaletteAction(_)=>return,
-            Event::Activity(a)=>{
-                app.record(a);
-                if flush_at.is_none(){flush_at=Some(Instant::now()+Duration::from_secs(15));}
-                *flow=ControlFlow::WaitUntil(flush_at.unwrap());
-                if ready && window.is_visible(){send(serde_json::json!({"stats":app.config().memory}));}
-                return;
-            }
+            Event::Palette(_)|Event::PaletteAction(_)|Event::Activity(_)|Event::Check(..)=>return,
             Event::Request(Request::Startup{on})=>{
                 let result=if preview{Err(std::io::Error::other("Недоступно в режиме просмотра"))}else{windows_settings::set_startup(on)};
                 let message=match result{Ok(()) if on=>"Sloga будет запускаться в трее".into(),Ok(())=>"Автозагрузка выключена".into(),Err(e)=>format!("Не удалось изменить автозагрузку. {e}")};
@@ -290,12 +302,6 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
             }
             Event::Request(Request::ResetMemory)=>{cfg.memory.terms.clear();cfg.memory.pairs.clear();cfg.memory.typos.clear();changed=true;}
             Event::Request(Request::ResetStats)=>{cfg.memory.typed=0;cfg.memory.changes=0;cfg.memory.saved=0;cfg.memory.undone=0;cfg.memory.daily.clear();changed=true;}
-            Event::Check(name,status, pasted) => {
-                if ready {
-                    send(serde_json::json!({"program":name,"check":status,"pasted":pasted}));
-                }
-                return;
-            }
             Event::Request(Request::Author) => {
                 // This command has no URL parameter. Keep WebView navigation local.
                 let result = unsafe {

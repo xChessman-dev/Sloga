@@ -164,13 +164,33 @@
    </div>
    <p id="level-help" role="status"></p>
   </article>
+  <article class="glass panel speed-panel">
+   <h2 id="speed-title">Скорость исправлений</h2>
+   <div id="speeds" role="group" aria-labelledby="speed-title" aria-describedby="speed-help">
+    <span aria-hidden="true"></span>
+    <button data-speed="adaptive" aria-pressed="true">Адаптивный</button>
+    <button data-speed="instant" aria-pressed="false">Мгновенный</button>
+    <button data-speed="fast" aria-pressed="false">Быстрый</button>
+    <button data-speed="calm" aria-pressed="false">Спокойный</button>
+    <button data-speed="manual" aria-pressed="false">Вручную</button>
+   </div>
+   <p id="speed-help" role="status"></p>
+   <dl id="speed-values" aria-label="Задержка до начала проверки">
+    <div><dt>После пробела</dt><dd id="speed-word"></dd></div>
+    <div><dt>После ? или !</dt><dd id="speed-end"></dd></div>
+    <div><dt>Пауза в Telegram</dt><dd id="speed-chat"></dd></div>
+    <div><dt>В других программах</dt><dd id="speed-other"></dd></div>
+   </dl>
+   <div id="manual-delays" hidden>
+    <div class="timing"><label for="telegram_delay">Пауза в Telegram Desktop</label><output id="telegram_delay-value" for="telegram_delay"></output></div>
+    <input type="range" min="50" max="1500" step="10" id="telegram_delay">
+    <div class="timing"><label for="delay">Пауза в остальных приложениях</label><output id="delay-value" for="delay"></output></div>
+    <input type="range" min="50" max="2000" step="10" id="delay">
+   </div>
+  </article>
   <article class="glass panel">
    <h2>Запуск и ввод</h2>
    <label class="setting startup"><span class="tile c0" data-i="Power"></span><span class="opt-label">Запускать вместе с Windows<small>Открывать Sloga в трее при входе в систему.</small></span><button type="button" class="switch" id="startup" role="switch" aria-label="Запускать вместе с Windows" aria-checked="false"></button></label>
-   <div class="timing"><label for="telegram_delay">Пауза в Telegram Desktop</label><output id="telegram_delay-value" for="telegram_delay"></output></div>
-   <input type="range" min="200" max="1500" step="50" id="telegram_delay">
-   <div class="timing"><label for="delay">Пауза в остальных приложениях</label><output id="delay-value" for="delay"></output></div>
-   <input type="range" min="400" max="2000" step="50" id="delay">
    <div id="settings-list"></div>
    <div class="note shortcuts"><div><b>Shift + Shift</b> Отменить правку</div><div><b>Ctrl + Alt + P</b> Поставить на паузу или продолжить</div><div><b>Ctrl + Alt + Пробел</b> Открыть меню выделенного текста</div></div>
   </article>
@@ -186,7 +206,7 @@
    <form class="inline-form" id="model-form"><input id="local-model" aria-label="Имя локальной модели Ollama" placeholder="Имя модели в Ollama" maxlength="96" spellcheck="false"><button class="quiet">Сохранить</button></form>
    <p>Оставьте поле пустым, чтобы отключить подключение. После импорта проверьте наличие модели на новом ПК.</p>
   </article>
-  <article class="glass panel about"><div class="list-title"><h2>Sloga <small>0.7.1</small></h2><button id="exit" class="quiet" data-i="Power">Выйти из Sloga</button></div>
+  <article class="glass panel about"><div class="list-title"><h2>Sloga <small>0.7.2</small></h2><button id="exit" class="quiet" data-i="Power">Выйти из Sloga</button></div>
    <p>Встроенные словари и модели работают без интернета. При включённом обучении Sloga сохраняет отдельные слова, опечатки и пары слов. Полные переписки не сохраняются.</p>
    <details class="licenses"><summary><span data-i="BookOpen"></span>Словари и лицензии<span data-i="ChevronDown"></span></summary>
    <p>Отфильтрованные списки RU и EN из wordfreq 3.1.1, Robyn Speer, https://github.com/rspeer/wordfreq/. Производные данные распространяются на условиях CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/. Источники включают Wikipedia, Google Books Ngrams, Leeds Internet Corpus, ParaCrawl, OPUS OpenSubtitles 2018 (OpenSubtitles.org) и свободно доступные данные SUBTLEX, Marc Brysbaert и соавторы.</p>
@@ -197,6 +217,7 @@
  </section>
 </main>
 <div id="toast" role="status" hidden></div>
+<script type="application/json" id="timing">/*TIMING*/</script>
 <script type="application/json" id="catalog">/*CATALOG*/</script>
 <script>/*APP*/</script><script>/*GLASS*/</script>
 </body></html>

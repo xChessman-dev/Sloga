@@ -108,10 +108,10 @@ pub(super) fn selected(p: &IUIAutomationTextPattern, offset: usize, old: &str) -
             && read(&prefix).is_some_and(|s| s.len() == offset)
     }
 }
-pub(super) fn wait_for(mut condition: impl FnMut() -> bool) -> bool {
+pub(super) fn wait_for(hwnd: HWND, stamp: u64, mut condition: impl FnMut() -> bool) -> bool {
     for wait in [0, 6, 12, 24, 40, 70, 100] {
-        if wait != 0 {
-            std::thread::sleep(Duration::from_millis(wait));
+        if !wait_current(hwnd, stamp, wait) {
+            return false;
         }
         if condition() {
             return true;
@@ -191,8 +191,9 @@ pub(super) fn replace_lines(
                 return None;
             }
             span.Select().ok()?;
-            if !wait_for(|| current(hwnd, stamp) && selected(&pattern, offset, &lines[i]))
-                || !focus()
+            if !wait_for(hwnd, stamp, || {
+                current(hwnd, stamp) && selected(&pattern, offset, &lines[i])
+            }) || !focus()
                 || !current(hwnd, stamp)
             {
                 if focus() && selected(&pattern, offset, &lines[i]) {
@@ -210,7 +211,7 @@ pub(super) fn replace_lines(
             }
             lines[i] = target[i].to_owned();
             let expected = lines.join("\n");
-            if !wait_for(|| {
+            if !wait_for(hwnd, stamp, || {
                 current(hwnd, stamp)
                     && pattern
                         .DocumentRange()
@@ -220,7 +221,9 @@ pub(super) fn replace_lines(
             }) {
                 return None;
             }
-            std::thread::sleep(Duration::from_millis(60));
+            if !wait_current(hwnd, stamp, 60) {
+                return None;
+            }
         }
         if !focus() {
             return None;
@@ -234,7 +237,7 @@ pub(super) fn replace_lines(
         .ok()?;
         end.Select().ok()?;
         let mut result = None;
-        wait_for(|| {
+        wait_for(hwnd, stamp, || {
             if !focus() {
                 return false;
             }

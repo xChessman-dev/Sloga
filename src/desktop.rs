@@ -17,6 +17,7 @@ use crate::{
     App, Event,
     engine::{Activity, Mode, Profile},
     palette,
+    timing::{Cadence, Timing},
 };
 use std::sync::{
     OnceLock,
@@ -34,9 +35,10 @@ use windows::{
     core::{Interface, PWSTR},
 };
 
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Debug)]
 enum Action {
     Edit,
+    PossibleEnd,
     Accept,
     Menu,
     Apply,
@@ -119,6 +121,9 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
                 VK_INSERT if pressed(VK_SHIFT) && !shortcut() => notify(Action::Paste),
                 _ if shortcut() => notify(Action::Reset),
                 VK_SPACE => notify(Action::Space),
+                // Shift+1 and the common RU/EN question keys. Confirm the
+                // actual mark in the focused field before using the short delay.
+                VK_1 | VK_7 | VK_OEM_2 if pressed(VK_SHIFT) => notify(Action::PossibleEnd),
                 VK_BACK => notify(Action::Back),
                 k if matches!(k.0,0x30..=0x5a | 0x60..=0x6f | 0xba..=0xc0 | 0xdb..=0xde) => {
                     notify(Action::Edit)
@@ -619,6 +624,21 @@ fn current(hwnd: HWND, stamp: u64) -> bool {
         && !pressed(VK_SHIFT)
         && !pressed(VK_LBUTTON)
 }
+// A slow text provider should not hold the next keystroke behind a full
+// retry schedule. No polling takes place while the worker is idle.
+fn wait_current(hwnd: HWND, stamp: u64, millis: u64) -> bool {
+    let deadline = Instant::now() + Duration::from_millis(millis);
+    loop {
+        if GENERATION.load(Ordering::Relaxed) != stamp {
+            return false;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return current(hwnd, stamp);
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(8)));
+    }
+}
 fn virtual_key(key: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     INPUT {
         r#type: INPUT_KEYBOARD,
@@ -799,7 +819,7 @@ fn replace(
             range.Select().ok()?;
             // Some Qt providers return success even when the editor rejected
             // the selection. Never inject text unless that exact range is live.
-            let selected = draft::wait_for(|| {
+            let selected = draft::wait_for(hwnd, stamp, || {
                 current(hwnd, stamp)
                     && (pattern
                         .GetSelection()
@@ -840,10 +860,7 @@ fn replace(
     // Providers may publish their new selection asynchronously. Retry only the
     // read, never the destructive edit, and stop immediately when typing resumes.
     for delay in [0, 8, 16, 30, 44, 80, 120] {
-        if delay > 0 {
-            std::thread::sleep(Duration::from_millis(delay));
-        }
-        if !current(hwnd, stamp) {
+        if !wait_current(hwnd, stamp, delay) {
             return None;
         }
         if let Some(after) = self::field(uia, new.chars().count(), app)
@@ -881,6 +898,7 @@ fn preserves_words(before: &str, after: &str) -> bool {
 enum Job {
     Accept,
     Boundary,
+    Ending,
     Pause,
     Paste,
     Undo,
@@ -891,6 +909,8 @@ struct Session {
     stamp: u64,
     count: usize,
     pending: Option<(Instant, Job)>,
+    phrase_due: Option<Instant>,
+    cadence: Cadence,
     preserved: String,
     last_shift: Option<Instant>,
     shift_tap: bool,
@@ -905,7 +925,7 @@ struct Session {
 }
 
 impl Session {
-    fn signal(&mut self, s: Signal, delay: u64) {
+    fn signal(&mut self, s: Signal, timing: Timing) {
         if self.hwnd != s.hwnd
             || self
                 .last
@@ -917,8 +937,17 @@ impl Session {
         if !matches!(s.action, Action::Accept) {
             self.hint = None;
         }
+        let typing = matches!(s.action, Action::Edit | Action::PossibleEnd | Action::Space);
+        let gap = if typing {
+            self.cadence.sample(s.now)
+        } else {
+            self.cadence.estimate()
+        };
+        let delays = timing.delays(gap);
         self.live_chars = match s.action {
-            Action::Edit | Action::Space => (self.live_chars + 1).min(MAX_CONTEXT),
+            Action::Edit | Action::PossibleEnd | Action::Space => {
+                (self.live_chars + 1).min(MAX_CONTEXT)
+            }
             Action::Back => self.live_chars.saturating_sub(1),
             _ => self.live_chars,
         };
@@ -927,10 +956,12 @@ impl Session {
         self.stamp = s.stamp;
         // A space or a few additional letters immediately after a paste
         // must not truncate the pending check to the last word.
-        if matches!(s.action, Action::Edit | Action::Space | Action::Back)
-            && matches!(self.pending, Some((_, Job::Paste)))
+        if matches!(
+            s.action,
+            Action::Edit | Action::PossibleEnd | Action::Space | Action::Back
+        ) && matches!(self.pending, Some((_, Job::Paste)))
         {
-            self.pending = Some((s.now + Duration::from_millis(delay), Job::Paste));
+            self.pending = Some((s.now + Duration::from_millis(delays.paste), Job::Paste));
             self.last_shift = None;
             self.shift_tap = false;
             return;
@@ -957,18 +988,18 @@ impl Session {
             }
             Action::Paste => {
                 self.count = 1;
-                self.pending = Some((s.now + Duration::from_millis(delay), Job::Paste));
+                self.pending = Some((s.now + Duration::from_millis(delays.paste), Job::Paste));
             }
             Action::Back => {
                 self.count = self.count.saturating_sub(1);
-                self.pending =
-                    (self.count > 0).then_some((s.now + Duration::from_millis(delay), Job::Pause));
+                self.pending = (self.count > 0)
+                    .then_some((s.now + Duration::from_millis(delays.pause), Job::Pause));
                 self.history.clear();
                 self.preserved.clear();
                 self.last_shift = None;
                 self.shift_tap = false;
             }
-            Action::Edit | Action::Space => {
+            Action::Edit | Action::PossibleEnd | Action::Space => {
                 self.count = (self.count + 1).min(MAX_CONTEXT);
                 self.shift_tap = false;
                 self.last_shift = None;
@@ -976,11 +1007,23 @@ impl Session {
                 if space {
                     self.typed += 1;
                 }
-                self.pending = Some((
-                    s.now + Duration::from_millis(if space { 30 } else { delay }),
-                    if space { Job::Boundary } else { Job::Pause },
-                ));
+                let ending = matches!(s.action, Action::PossibleEnd)
+                    || space && matches!(self.pending, Some((_, Job::Ending)));
+                let (ms, job) = if ending {
+                    (delays.end, Job::Ending)
+                } else if space {
+                    (delays.word, Job::Boundary)
+                } else {
+                    (delays.pause, Job::Pause)
+                };
+                self.phrase_due = Some(s.now + Duration::from_millis(delays.pause));
+                self.pending = Some((s.now + Duration::from_millis(ms), job));
             }
+        }
+    }
+    fn follow_up(&mut self, job: Job) {
+        if matches!(job, Job::Boundary | Job::Ending) && self.count > 0 {
+            self.pending = self.phrase_due.take().map(|due| (due, Job::Pause));
         }
     }
     fn apply(
@@ -1020,10 +1063,10 @@ impl Session {
     ) -> Option<()> {
         let hwnd = HWND(self.hwnd as _);
         self.activity = None;
-        let cfg = app.config();
-        if !cfg.allows(name) {
+        if !app.allows(name) {
             return None;
         }
+        let cfg = app.config();
         let profile = cfg.profile(name);
         let cfg = cfg.for_program(name);
         // Qt can change the number of characters independently of keyboard
@@ -1035,19 +1078,30 @@ impl Session {
                 }));
         let limit = if whole { MAX_DRAFT } else { MAX_CONTEXT };
         let mut read = inspect_field(uia, limit, name, &mut self.check);
-        if read.is_none() && matches!(self.check, Check::Unavailable | Check::Selection) {
-            for delay in [35, 80] {
-                std::thread::sleep(Duration::from_millis(delay));
-                if !current(hwnd, self.stamp) {
-                    return None;
+        for delay in [8, 20, 45] {
+            // The first UIA snapshot can still be one event behind the space.
+            let retry = match &read {
+                Some(f) => {
+                    job == Job::Boundary && !f.text.ends_with([' ', '\u{a0}']) && delay <= 20
                 }
-                read = inspect_field(uia, limit, name, &mut self.check);
-                if read.is_some() || self.check == Check::Protected {
-                    break;
-                }
+                None => matches!(self.check, Check::Unavailable | Check::Selection),
+            };
+            if !retry {
+                break;
             }
+            if !wait_current(hwnd, self.stamp, delay) {
+                return None;
+            }
+            read = inspect_field(uia, limit, name, &mut self.check);
         }
         let field = read?;
+        if job == Job::Ending {
+            if !field.text.trim_end().ends_with(['!', '?']) {
+                self.check = Check::Waiting;
+                return None;
+            }
+            self.phrase_due = None;
+        }
         self.check = Check::Unconfirmed;
         if job == Job::Undo {
             let undo = self.history.last()?;
@@ -1126,7 +1180,7 @@ impl Session {
         } else {
             let caps_span = if cfg.smart_caps
                 && !self.keep_caps
-                && matches!(job, Job::Boundary | Job::Pause)
+                && matches!(job, Job::Boundary | Job::Ending | Job::Pause)
                 && self.live_chars > 0
                 && caps_active()
             {
@@ -1172,7 +1226,7 @@ impl Session {
         {
             return None;
         }
-        let keyboard = if matches!(job, Job::Boundary | Job::Pause) {
+        let keyboard = if matches!(job, Job::Boundary | Job::Ending | Job::Pause) {
             PendingKeys::for_edit(
                 hwnd,
                 self.stamp,
@@ -1264,9 +1318,9 @@ fn worker(app: App, proxy: &EventLoopProxy<Event>, uia: &IUIAutomation, rx: Rece
                     telegram = name.as_deref() == Some(TELEGRAM);
                 }
 
-                let (enabled, delay) = app.state(telegram);
+                let (enabled, timing) = app.state(telegram);
                 if enabled {
-                    session.signal(signal, delay);
+                    session.signal(signal, timing);
                 } else {
                     session = Session::default();
                 }
@@ -1274,22 +1328,17 @@ fn worker(app: App, proxy: &EventLoopProxy<Event>, uia: &IUIAutomation, rx: Rece
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if let Some((_, mode)) = session.pending.take() {
-                    if mode == Job::Paste
-                        && (shortcut() || pressed(VK_SHIFT))
+                    if ((mode == Job::Paste && shortcut()) || pressed(VK_SHIFT))
                         && session
                             .last
                             .is_some_and(|t| t.elapsed() < Duration::from_secs(3))
                     {
-                        session.pending = Some((Instant::now() + Duration::from_millis(80), mode));
+                        session.pending = Some((Instant::now() + Duration::from_millis(12), mode));
                         continue;
                     }
                     session.apply(&app, proxy, uia, mode);
-                    if mode == Job::Boundary && app.enabled() {
-                        session.pending = Some((
-                            session.last.unwrap_or_else(Instant::now)
-                                + Duration::from_millis(app.state(telegram).1),
-                            Job::Pause,
-                        ));
+                    if app.enabled() && GENERATION.load(Ordering::Relaxed) == session.stamp {
+                        session.follow_up(mode);
                     }
                 } else {
                     session = Session::default();

@@ -48,6 +48,7 @@ pub struct Settings {
     pub stacks: BTreeMap<String, BTreeSet<Language>>,
     pub learn: bool,
     pub motion: bool,
+    pub speed: crate::timing::Speed,
     pub delay: u64,
     pub telegram_delay: u64,
     pub apps: BTreeMap<String, bool>,
@@ -80,6 +81,7 @@ impl Default for Settings {
             stacks: BTreeMap::new(),
             learn: true,
             motion: true,
+            speed: crate::timing::Speed::Adaptive,
             delay: 850,
             telegram_delay: 350,
             apps: [

@@ -297,7 +297,7 @@ pub(super) fn dispatch(
             {
                 return None;
             }
-            if !draft::wait_for(|| {
+            if !draft::wait_for(hwnd, signal.stamp, || {
                 if !current(hwnd, signal.stamp) {
                     return false;
                 }

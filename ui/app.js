@@ -82,7 +82,54 @@ function setRange(input){
   input.style.setProperty('--progress',ratio);
   $('#'+input.id+'-value').textContent=input.value+' мс';
 }
+const timing=JSON.parse($('#timing').textContent);
+const speedHelp={
+ adaptive:'Подстраивается под ваш темп. При быстром наборе проверка начинается раньше, при медленном остаётся время дописать слово.',
+ instant:'Минимальная пауза. При медленном наборе правка может появиться до окончания слова.',
+ fast:'Короткая пауза для повседневной переписки. Слова проверяются сразу после пробела.',
+ calm:'Больше времени на обдумывание фразы. Слова по-прежнему проверяются после пробела.',
+ manual:'Настройте паузу перед проверкой фразы отдельно для Telegram и остальных приложений.'
+};
+let lastInput=null,averageGap=timing.start,wordTimer;
+function editorDelays(now,paste){
+  const gap=lastInput===null?timing.idle:now-lastInput;
+  lastInput=paste?null:now;
+  averageGap=paste||gap>=timing.idle?timing.start:
+     Math.floor((3*averageGap+Math.min(350,Math.max(15,Math.floor(gap)))+2)/4);
+  const rows=timing[cfg.speed];
+  const d=(rows.find(row=>averageGap<=row.limit)||rows[0]).desktop;
+  return cfg.speed==='manual'?{...d,pause:cfg.delay,end:Math.min(d.end,cfg.delay),paste:Math.max(120,cfg.delay)}:d;
+}
+function syncSpeed(){
+  const rows=timing[cfg.speed];
+  const manual=cfg.speed==='manual';
+  $$('#speeds button').forEach((el,i)=>{
+    const selected=el.dataset.speed===cfg.speed;
+    el.setAttribute('aria-pressed',String(selected));
+    if(selected)moveLens($('#speeds span'),i);
+  });
+  $('#manual-delays').hidden=!manual;
+  $('#speed-values').hidden=manual;
+  $('#speed-help').textContent=speedHelp[cfg.speed];
+  if(manual)return;
+  const show=(id,field,app='desktop')=>{
+    const low=rows[0][app][field],high=rows.at(-1)[app][field];
+    $('#speed-'+id).textContent=(low===high?low:low+'–'+high)+' мс';
+  };
+  show('word','word');show('end','end');show('chat','pause','telegram');show('other','pause');
+}
+$$('#speeds button').forEach(el=>el.onclick=()=>{
+  if(!cfg||el.dataset.speed===cfg.speed)return;
+  invalidate();lastInput=null;
+  cfg.speed=el.dataset.speed;
+  syncSpeed();save();
+  if(motionOn()){
+    const panel=cfg.speed==='manual'?$('#manual-delays'):$('#speed-values');
+    panel.animate([{opacity:.3,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:190,easing:'ease-out'});
+  }
+});
 function sync(){
+  syncSpeed();
   const root=document.documentElement;
   document.body.classList.toggle('still',!cfg.motion);
   if(root.dataset.theme!==cfg.theme){
@@ -280,7 +327,7 @@ $$('.switch[data-flag]').forEach(el=>el.onclick=()=>{
 });
 for(const key of ['delay','telegram_delay']){
   $('#'+key).oninput=e=>setRange(e.target);
-  $('#'+key).onchange=e=>{cfg[key]=+e.target.value;save();};
+  $('#'+key).onchange=e=>{invalidate();cfg[key]=+e.target.value;save();};
 }
 const pill=document.createElement('div');pill.id='pill';$('nav').prepend(pill);
 pill.dataset.destination='0';
@@ -352,7 +399,8 @@ function sweep(oldValue,newValue,reverse=false){
  let pos=0;
  while(pos<oldValue.length && pos<newValue.length && oldValue[pos]===newValue[pos])pos++;
  while(pos && !/\s/.test(newValue[pos-1]))pos--;
- const ms=/\s/.test(newValue.slice(pos).trim())?350:150;
+ const phrase=/\s/.test(newValue.slice(pos).trim());
+ const ms=cfg.speed==='instant'?(phrase?115:70):cfg.speed==='fast'||cfg.speed==='adaptive'?(phrase?190:100):(phrase?350:150);
  const paper=editor.parentElement, cs=getComputedStyle(editor);
  // Mirror the textarea's line wrapping, then illuminate only the visible text.
  const mirror=document.createElement('div');
@@ -400,10 +448,10 @@ editor.addEventListener('scroll',stopLight);
 function invalidate(){
  hideHint();
  stopLight();
-  clearTimeout(pauseTimer);seq++;pending=null;
+  clearTimeout(wordTimer);clearTimeout(pauseTimer);seq++;pending=null;
 }
 function resetEditor(value,label){
- demo=!!label;
+ lastInput=null;demo=!!label;
  invalidate();edits.length=0;kept='';undoButton.disabled=true;editor.value=value;$('#result').textContent=label;
 }
 function check(mode){
@@ -448,8 +496,10 @@ editor.oninput=e=>{
  if(capsDown&&e.inputType==='insertText')capsSpan+=Array.from(e.data||'').length;
  else if(e.inputType==='deleteContentBackward')capsSpan=Math.max(0,capsSpan-1);
  else capsSpan=0;
- if(!pasted && /\s$/u.test(editor.value))check('space');
- pauseTimer=setTimeout(()=>check(pasted?'paste':'pause'),cfg.delay);
+ const delays=editorDelays(performance.now(),pasted);
+ const ending=/[!?]\s*$/u.test(editor.value);
+ if(!pasted && !ending && /\s$/u.test(editor.value))wordTimer=setTimeout(()=>check('space'),delays.word);
+ pauseTimer=setTimeout(()=>check(pasted?'paste':'pause'),pasted?delays.paste:ending?delays.end:delays.pause);
 };
 let lastTap=-Infinity,shift=false;
 document.addEventListener('keydown',e=>{
@@ -604,6 +654,7 @@ window.receive=msg=>{
    return;
  }
  if(msg.cfg){
+   if(cfg&&cfg.speed!==msg.cfg.speed){lastInput=null;invalidate();}
    cfg=msg.cfg;sync();
    $('#warning').hidden=msg.available;
    if(msg.failed)toast('Не удалось сохранить настройки на диске');
