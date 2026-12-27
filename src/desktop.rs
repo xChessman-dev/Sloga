@@ -683,7 +683,21 @@ fn replace(
     }
     let native = app == "notepad.exe";
     let mut keys = Vec::new();
-    if app == CODEX {
+    let chromium = matches!(
+        app,
+        CODEX
+            | "chrome.exe"
+            | "msedge.exe"
+            | "browser.exe"
+            | "brave.exe"
+            | "opera.exe"
+            | "vivaldi.exe"
+            | "discord.exe"
+            | "slack.exe"
+            | "chatgpt.exe"
+            | "ms-teams.exe"
+    );
+    if chromium {
         // Rich editors can defer UIA Select() until after new input. Select
         // and type in one batch, only for verified single-unit LTR characters.
         if !plain_ltr(&old_tail) {
@@ -745,7 +759,7 @@ fn replace(
         }
         if native {
             notepad::commit(hwnd, stamp, &old_tail, &new_tail)?;
-        } else if app == CODEX {
+        } else if chromium {
             if SendInput(&keys, size_of::<INPUT>() as i32) != keys.len() as u32 {
                 SendInput(
                     &[virtual_key(VK_SHIFT, KEYEVENTF_KEYUP)],
@@ -754,12 +768,29 @@ fn replace(
                 return None;
             }
         } else {
+            // A re-render can recreate an equivalent range at a paragraph boundary.
+            // Remember its verified position only for short text controls.
+            let offset = pattern.DocumentRange().ok().and_then(|document| {
+                document
+                    .MoveEndpointByRange(
+                        TextPatternRangeEndpoint_End,
+                        &range,
+                        TextPatternRangeEndpoint_Start,
+                    )
+                    .ok()?;
+                draft::read(&document)
+                    .filter(|s| s.chars().count() <= MAX_DRAFT)
+                    .map(|s| s.len())
+            });
+            if !current(hwnd, stamp) {
+                return None;
+            }
             range.Select().ok()?;
             // Some Qt providers return success even when the editor rejected
             // the selection. Never inject text unless that exact range is live.
             let selected = draft::wait_for(|| {
                 current(hwnd, stamp)
-                    && pattern
+                    && (pattern
                         .GetSelection()
                         .and_then(|ranges| ranges.GetElement(0))
                         .is_ok_and(|r| {
@@ -768,8 +799,14 @@ fn replace(
                                     .into_iter()
                                     .all(|edge| r.CompareEndpoints(edge, &range, edge) == Ok(0))
                         })
+                        || offset.is_some_and(|n| draft::selected(&pattern, n, &old_tail)))
             });
             if !selected
+                || !uia
+                    .CompareElements(&field.element, &uia.GetFocusedElement().ok()?)
+                    .ok()?
+                    .as_bool()
+                || field.element.CurrentIsPassword().ok()?.as_bool()
                 || !current(hwnd, stamp)
                 || SendInput(&keys, size_of::<INPUT>() as i32) != keys.len() as u32
             {
@@ -791,7 +828,7 @@ fn replace(
     }
     // Providers may publish their new selection asynchronously. Retry only the
     // read, never the destructive edit, and stop immediately when typing resumes.
-    for delay in [0, 8, 16, 30, 44] {
+    for delay in [0, 8, 16, 30, 44, 80, 120] {
         if delay > 0 {
             std::thread::sleep(Duration::from_millis(delay));
         }
@@ -1116,7 +1153,7 @@ impl Session {
         if a.typed > 0 && (cfg.statistics || cfg.personalize) {
             self.activity = Some(a);
         }
-        if job == Job::Pause && result.text == field.text && self.preserved.is_empty() {
+        if job == Job::Pause && result.text == field.text && field.text != self.preserved {
             self.hint = assist::hint(app, &cfg, hwnd, self.stamp, &field);
         }
         if result.text == field.text {
@@ -1179,7 +1216,7 @@ impl Session {
         if template || job == Job::Accept {
             self.preserved = after.text.clone();
         }
-        if job == Job::Pause && self.preserved.is_empty() {
+        if job == Job::Pause && after.text != self.preserved {
             self.hint = assist::hint(app, &cfg, hwnd, self.stamp, &after);
         }
         self.count = result.text.chars().count().min(MAX_CONTEXT);

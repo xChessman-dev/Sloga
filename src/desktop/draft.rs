@@ -79,7 +79,7 @@ fn range_at(
         (read(&span)? == line).then_some(span)
     }
 }
-fn selected(p: &IUIAutomationTextPattern, offset: usize, old: &str) -> bool {
+pub(super) fn selected(p: &IUIAutomationTextPattern, offset: usize, old: &str) -> bool {
     unsafe {
         let Ok(ranges) = p.GetSelection() else {
             return false;

@@ -354,7 +354,16 @@ fn webview_edit_and_undo() {
         let chat = field(&uia, 50, "chrome.exe").expect("contenteditable caret");
         assert_eq!(chat.text, "я думаю что всё получится");
         let corrected = "Я думаю, что всё получится";
-        replace(&uia, hwnd, 0, &chat, corrected, "chrome.exe").expect("chat replacement");
+        let changed = replace(&uia, hwnd, 0, &chat, corrected, "chrome.exe");
+        if changed.is_none() {
+            let mut reason = Check::Waiting;
+            let visible =
+                inspect_field(&uia, 50, "chrome.exe", &mut reason).map(|f| f.text == corrected);
+            panic!(
+                "chat replacement, current={}, state={reason:?}, matches={visible:?}",
+                current(hwnd, 0)
+            );
+        }
         std::thread::sleep(Duration::from_millis(200));
         wait("chatSloga");
         assert_eq!(
@@ -448,6 +457,76 @@ fn webview_edit_and_undo() {
                 .replace('\u{a0}', " "),
             crate::tests::CHAT_SAMPLE
         );
+        // Use the same live control under a name absent from both catalogs.
+        let unknown = "sloga-fixture.exe";
+        assert!(!app.config().apps.contains_key(unknown));
+        session
+            .apply_in(&app, &uia, Job::Paste, unknown, |_| {})
+            .expect("paste outside catalog");
+        assert_eq!(
+            field(&uia, MAX_DRAFT, unknown)
+                .unwrap()
+                .text
+                .replace('\u{a0}', " "),
+            crate::tests::CHAT_RESULT
+        );
+        session
+            .apply_in(&app, &uia, Job::Undo, unknown, |_| {})
+            .expect("undo outside catalog");
+        proxy.send_event(7).unwrap();
+        wait("testSloga");
+        session = Session {
+            hwnd: hwnd.0 as isize,
+            count: 4,
+            typed: 1,
+            ..Default::default()
+        };
+        session
+            .apply_in(&app, &uia, Job::Boundary, unknown, |_| {})
+            .expect("template");
+        assert_eq!(
+            field(&uia, 180, unknown).unwrap().text,
+            "Привет, как дела? "
+        );
+        assert_eq!(session.activity.take().unwrap().typed, 1);
+        session
+            .apply_in(&app, &uia, Job::Undo, unknown, |_| {})
+            .expect("undo template");
+        assert_eq!(field(&uia, 180, unknown).unwrap().text, ";пр ");
+        proxy.send_event(8).unwrap();
+        wait("testSloga");
+        session = Session {
+            hwnd: hwnd.0 as isize,
+            count: 18,
+            ..Default::default()
+        };
+        session.apply_in(&app, &uia, Job::Pause, unknown, |_| {});
+        assert_eq!(
+            session.hint.as_ref().map(|h| h.tail.as_str()),
+            Some("етимся вечером")
+        );
+        session
+            .apply_in(&app, &uia, Job::Accept, unknown, |_| {})
+            .expect("accept suggestion");
+        assert_eq!(
+            field(&uia, 180, unknown).unwrap().text,
+            "Давай сегодня встретимся вечером"
+        );
+        session
+            .apply_in(&app, &uia, Job::Undo, unknown, |_| {})
+            .expect("undo suggestion");
+        assert_eq!(
+            field(&uia, 180, unknown).unwrap().text,
+            "Давай сегодня встр"
+        );
+        let mut cfg = app.config();
+        cfg.other_apps = false;
+        app.set(cfg).unwrap();
+        assert!(
+            session
+                .apply_in(&app, &uia, Job::Boundary, unknown, |_| {})
+                .is_none()
+        );
         proxy.send_event(2).unwrap();
     });
     let end = Instant::now() + Duration::from_secs(25);
@@ -469,6 +548,12 @@ fn webview_edit_and_undo() {
         if let WindowEvent::UserEvent(6)=event{
             let rows=serde_json::to_string(&crate::tests::CHAT_SAMPLE.lines().collect::<Vec<_>>()).unwrap();
             web.evaluate_script(&format!("for(const text of {rows}){{let p=document.createElement('p');p.textContent=text;pasteSloga.append(p)}};pasteSloga.focus();getSelection().selectAllChildren(pasteSloga.lastChild);getSelection().collapseToEnd()")).unwrap();
+        }
+        if let WindowEvent::UserEvent(7)=event{
+            web.evaluate_script("testSloga.value=';пр ';testSloga.focus();testSloga.setSelectionRange(4,4)").unwrap();
+        }
+        if let WindowEvent::UserEvent(8)=event{
+            web.evaluate_script("testSloga.value='Давай сегодня встр';testSloga.focus();testSloga.setSelectionRange(18,18)").unwrap();
         }
         timed_out=Instant::now()>end;
         if join.is_finished() || timed_out {
