@@ -1,6 +1,7 @@
 mod agreement;
 mod coding;
 mod conversation;
+mod keyboard;
 mod model;
 mod personal;
 pub use personal::{Activity, Memory, Profile, Transform, valid_app};
@@ -39,6 +40,8 @@ pub struct Settings {
     pub punctuation: bool,
     pub capitals: bool,
     pub layout: bool,
+    pub switch_layout: bool,
+    pub smart_caps: bool,
     pub code: bool,
     pub fix_keywords: bool,
     pub languages: BTreeSet<Language>,
@@ -69,6 +72,8 @@ impl Default for Settings {
             punctuation: true,
             capitals: true,
             layout: true,
+            switch_layout: true,
+            smart_caps: true,
             code: true,
             fix_keywords: true,
             languages: coding::default_stack(),
@@ -136,6 +141,7 @@ impl Default for Settings {
 pub struct Correction {
     pub text: String,
     pub language: Option<u16>,
+    pub caps_fixed: bool,
     pub learn: Vec<String>,
 }
 
@@ -152,8 +158,8 @@ impl Mode {
     }
 }
 
-const EN: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,./";
-const RU: &str = "йцукенгшщзхъфывапролджэячсмитьбю.";
+const EN: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,./\x60";
+const RU: &str = "йцукенгшщзхъфывапролджэячсмитьбю.ё";
 const RU_LETTERS: &str = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя";
 const EN_LETTERS: &str = "abcdefghijklmnopqrstuvwxyz";
 
@@ -823,6 +829,21 @@ impl Engine {
                 None,
             );
         }
+        if let Some((stem, ending)) = key.rsplit_once(['\'', '’'])
+            && stem.chars().all(|c| c.is_ascii_alphabetic())
+            && !stem.is_empty()
+            && matches!(ending, "t" | "m" | "ll" | "re" | "ve" | "d" | "s")
+        {
+            return (
+                if cfg.capitals && (start || stem == "i") {
+                    upper_first(raw)
+                } else {
+                    raw.to_owned()
+                },
+                None,
+                None,
+            );
+        }
         let mixed =
             raw.chars().skip(1).any(char::is_uppercase) && !raw.chars().all(char::is_uppercase);
         let same_alphabet = raw.chars().all(|c| c.is_ascii_alphabetic())
@@ -992,14 +1013,28 @@ impl Engine {
                 let core = front
                     .trim_end_matches(|c: char| c.is_whitespace() || ".,!?…;:»”\")".contains(c));
                 let prefix = &chunk[..chunk.len() - front.len()];
+                let check_word = mode != Mode::Boundary || Some(j) == last;
+                let punctuated =
+                    if cfg.layout && check_word && !cfg.words.contains_key(&core.to_lowercase()) {
+                        self.punctuated_layout(front)
+                    } else {
+                        None
+                    };
+                let core = punctuated.as_ref().map_or(core, |(len, _)| &front[..*len]);
                 let suffix = &front[core.len()..];
                 if core.is_empty() {
                     items.push((chunk.to_string(), String::new(), false));
                     continue;
                 }
                 let typo = core.to_lowercase();
-                let check_word = mode != Mode::Boundary || Some(j) == last;
-                let (word, lang, learn) = if check_word
+                let (word, lang, learn) = if let Some((_, mapped)) = punctuated {
+                    let mapped = if cfg.capitals && sentence {
+                        upper_first(&mapped)
+                    } else {
+                        mapped
+                    };
+                    (restore_case(core, &mapped), Some(0x419), None)
+                } else if check_word
                     && cfg.spelling
                     && !cfg.words.contains_key(&typo)
                     && matches!(

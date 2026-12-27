@@ -534,7 +534,7 @@ fn modifier(word: &str) -> bool {
     )
 }
 
-fn starts_code(line: &str) -> bool {
+pub(super) fn starts_code(line: &str) -> bool {
     let s = line.trim_start();
     if s.is_empty() {
         return false;
@@ -1101,6 +1101,18 @@ impl Engine {
                 continue;
             }
             let mut first = sentence_start || i > 0;
+            if cfg.layout
+                && scanner.until.is_none()
+                && trimmed.starts_with([';', '[', '\x60'])
+                && self.punctuated_layout(trimmed).is_some()
+                && cfg.expand(line).is_none()
+            {
+                let mut prose = self.prose(line, cfg, mode, first);
+                output.text.push_str(&prose.text);
+                output.language = prose.language;
+                output.learn.append(&mut prose.learn);
+                continue;
+            }
             if scanner.until.is_some() || starts_code(line) {
                 scanner.code(line, cfg, mode, &mut output);
                 continue;

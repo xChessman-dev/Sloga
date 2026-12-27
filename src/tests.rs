@@ -96,7 +96,7 @@ fn catalog_and_author_link() {
                     "#).unwrap();
                 }
                 Ok(crate::Request::Author)=>author=true,
-                Ok(crate::Request::Correct{id,input,mode,start})=>{
+                Ok(crate::Request::Correct{id,input,mode,start,..})=>{
                     assert!(matches!(mode.as_str(),"paste"|"all"));
                     let result=ENGINE.correct(&input,&Settings{code:false,..Settings::default()},Mode::Full,start);
                     let msg=serde_json::json!({"id":id,"result":result});
@@ -175,6 +175,27 @@ fn informal_multiline_prompt() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn punctuation_keys_in_layout_are_dictionary_checked() {
+    for (input, expected) in [
+        ("gj;fkeqcnf", "Пожалуйста"),
+        ("ghbdtn, rfr ltkf?", "Привет, как дела?"),
+        (";bpym", "Жизнь"),
+        ("[jhjij", "Хорошо"),
+        (",eltn", "Будет"),
+        ("k.,k.", "Люблю"),
+        ("ctujlyz", "Сегодня"),
+        ("hello, world!", "Hello, world!"),
+        ("hello.", "Hello."),
+        ("example.com", "example.com"),
+        ("don't", "Don't"),
+        ("[test]", "[test]"),
+        ("const text = 'gj;fkeqcnf';", "const text = 'gj;fkeqcnf';"),
+    ] {
+        assert_eq!(full(input), expected, "{input}");
     }
 }
 fn full(text: &str) -> String {
@@ -878,4 +899,135 @@ fn migrate_legacy_settings_and_keep_a_recoverable_copy() {
     std::fs::remove_file(backup).unwrap();
     std::fs::remove_file(path).unwrap();
     std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn accidental_caps_is_scoped_to_the_current_typing_run() {
+    let cfg = Settings::default();
+    for (input, expected) in [
+        (
+            "Я ПЕЧАТАЮ ТЕКСТ СЛУЧАЙНО С ВКЛ КАПСОМ",
+            "Я печатаю текст случайно с вкл капсом",
+        ),
+        ("Я ПЕЧАТАЮ ТЕКСТ ", "Я печатаю текст "),
+        ("пРИВЕТ", "Привет"),
+        ("пРИВЕТ КАК ДЕЛА", "Привет, как дела?"),
+        ("Я СЕГОДНЯ ПИШУ САШЕ", "Я сегодня пишу Саше"),
+        ("Я СЕГОДНЯ В МОСКВЕ", "Я сегодня в Москве"),
+        ("Я СЕГОДНЯ ПИШУ API ДЛЯ HTML", "Я сегодня пишу API для HTML"),
+        (
+            "I AM TYPING WITH CAPS LOCK ON",
+            "I am typing with caps lock on",
+        ),
+        ("THIS IS A TEST", "This is a test"),
+        ("I THINK IT WORKS", "I think it works"),
+        ("Я ИДУ ПО УЛИЦЕ", "Я иду по улице"),
+        ("Скажи Я ПЕЧАТАЮ ТЕКСТ", "Скажи я печатаю текст"),
+    ] {
+        let change = ENGINE.correct_input(input, &cfg, Mode::Pause, true, input.chars().count());
+        assert!(change.caps_fixed, "{input}: {:?}", change.text);
+        assert_eq!(change.text, expected, "{input}");
+        let repeat = ENGINE.correct_input(expected, &cfg, Mode::Pause, true, 0);
+        assert!(!repeat.caps_fixed);
+    }
+    for text in [
+        "ДА",
+        "ВАЖНО",
+        "СРОЧНО ПОМОГИТЕ!",
+        "API SQL HTML CSS",
+        "Я В РФ",
+        "ООО МГУ РЖД",
+        "ПРИВЕТ МИР",
+        "Я ОЧЕНЬ РАД!",
+        "SELECT NAME FROM USERS",
+        "const TITLE = 'THIS IS A TEST'",
+        "https://example.org/THIS IS A TEST",
+        "test@host.ru Я ПЕЧАТАЮ ТЕКСТ",
+        "GitHub",
+        "iPhone",
+        "ПРИВЕТ ИЗ США",
+        "ОЧЕНЬ ВАЖНОЕ ОБЪЯВЛЕНИЕ",
+    ] {
+        assert!(
+            !ENGINE
+                .correct_input(text, &cfg, Mode::Pause, true, text.chars().count())
+                .caps_fixed,
+            "{text}"
+        );
+    }
+    for count in [0, 1, 6] {
+        assert!(
+            !ENGINE
+                .correct_input("Я ПЕЧАТАЮ ТЕКСТ", &cfg, Mode::Pause, true, count)
+                .caps_fixed
+        );
+    }
+    let off = Settings {
+        smart_caps: false,
+        ..cfg.clone()
+    };
+    assert!(
+        !ENGINE
+            .correct_input("Я ПЕЧАТАЮ ТЕКСТ", &off, Mode::Pause, true, 15)
+            .caps_fixed
+    );
+    let code = cfg.for_program("code.exe");
+    assert!(
+        !ENGINE
+            .correct_input("THIS IS A TEST", &code, Mode::Pause, true, 14)
+            .caps_fixed
+    );
+}
+#[test]
+fn keyboard_modes_cover_both_directions() {
+    for level in [Level::Careful, Level::Smart, Level::Maximum] {
+        let cfg = Settings {
+            level,
+            ..Default::default()
+        };
+        for mode in [Mode::ChatBoundary, Mode::Boundary, Mode::Full, Mode::Pause] {
+            for (input, expected, language) in [
+                ("ghbdtn ", "Привет ", 0x419),
+                ("руддщ ", "Hello ", 0x409),
+                ("Ghbdtn ", "Привет ", 0x419),
+                ("Руддщ ", "Hello ", 0x409),
+            ] {
+                let result = ENGINE.correct(input, &cfg, mode, true);
+                assert_eq!(
+                    (result.text.as_str(), result.language),
+                    (expected, Some(language)),
+                    "{input} {level:?}"
+                );
+                let disabled = Settings {
+                    layout: false,
+                    ..cfg.clone()
+                };
+                assert_eq!(ENGINE.correct(input, &disabled, mode, true).language, None);
+            }
+            for text in [
+                "API ",
+                "hello ",
+                "привет ",
+                "GitHub ",
+                "https://github.com ",
+                "test@example.com ",
+                "вот ghbdtn hello ",
+            ] {
+                assert_eq!(
+                    ENGINE.correct(text, &cfg, mode, true).language,
+                    None,
+                    "{text}"
+                );
+            }
+        }
+        for (src, dst) in [
+            ("Ghbdtn, rfr ltkf?", "Привет, как дела?"),
+            ("руддщ, цщкдв!", "hello, world!"),
+            ("ghbdtn.", "привет."),
+            ("ghbdtn  rfr\nltkf", "привет  как\nдела"),
+            ("ghbdtn https://example.com", "привет https://example.com"),
+        ] {
+            assert_eq!(ENGINE.transform(src, &cfg, Transform::Layout), dst);
+        }
+    }
 }

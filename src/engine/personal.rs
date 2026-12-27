@@ -178,6 +178,7 @@ impl Settings {
                 self.spelling = false;
                 self.punctuation = false;
                 self.layout = false;
+                self.smart_caps = false;
                 self.suggestions = false;
                 self.personalize = false;
                 self.templates.clear();
@@ -430,29 +431,8 @@ impl Engine {
         let mut options = cfg.clone();
         options.layout = false;
         match mode {
-            Transform::Layout => {
-                return text
-                    .chars()
-                    .map(|c| {
-                        let lower = c.to_ascii_lowercase().to_lowercase().next().unwrap_or(c);
-                        let mut out = if lower.is_ascii() {
-                            EN.chars()
-                                .position(|k| k == lower)
-                                .and_then(|i| RU.chars().nth(i))
-                        } else {
-                            RU.chars()
-                                .position(|k| k == lower)
-                                .and_then(|i| EN.chars().nth(i))
-                        }
-                        .unwrap_or(c);
-                        if c.is_uppercase() {
-                            out = out.to_uppercase().next().unwrap_or(out);
-                        }
-                        out
-                    })
-                    .collect();
-            }
-            Transform::Case => return upper_first(&text.to_lowercase()),
+            Transform::Layout => return self.convert_selection(text),
+            Transform::Case => return self.sentence_case(text, cfg),
             Transform::Punctuation => {
                 options.punctuation = true;
                 options.spelling = false;
