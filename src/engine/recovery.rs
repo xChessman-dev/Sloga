@@ -1,5 +1,11 @@
 use super::{EN_LETTERS, Engine, Level, RU_LETTERS, agreement::Expectation, model::Context};
 
+use std::{
+    collections::VecDeque,
+    hash::{BuildHasher, RandomState},
+    sync::{Arc, Mutex},
+};
+
 const MAX_LEN: usize = 24;
 const ALPHABET: usize = 64;
 
@@ -49,7 +55,12 @@ fn distance(a: &[char], b: &[char]) -> usize {
     matrix[n + 1][m + 1] as usize
 }
 
+type Candidates = Arc<[&'static str]>;
+const CACHE_SIZE: usize = 96;
+
 pub(super) struct Search {
+    fingerprints: RandomState,
+    recent: Mutex<VecDeque<(u64, Level, Candidates)>>,
     prefixes: Vec<&'static str>,
     frequent: Vec<(u64, usize, &'static str)>,
 }
@@ -65,7 +76,12 @@ impl Search {
             .filter(|w| w.len() >= 3)
             .map(|w| (mask(w), w.chars().count(), w))
             .collect();
-        Self { prefixes, frequent }
+        Self {
+            prefixes,
+            frequent,
+            fingerprints: RandomState::new(),
+            recent: Mutex::new(VecDeque::new()),
+        }
     }
     fn endings(&self, key: &str, limit: usize, results: &mut Vec<&'static str>) {
         let start = self.prefixes.partition_point(|w| *w < key);
@@ -138,13 +154,22 @@ impl Engine {
         result
     }
 
-    pub(super) fn restore(&self, key: &str, ctx: Context, level: Level) -> Option<&'static str> {
-        let input: Vec<_> = key.chars().collect();
-        let n = input.len();
-        if !(4..=20).contains(&n) {
-            return None;
+    // Only dictionary candidates are reusable. Context, casing, user rules
+    // and the confidence threshold must be evaluated for every occurrence.
+    fn candidates(&self, key: &str, input: &[char], level: Level) -> Candidates {
+        let fingerprint = self.search.fingerprints.hash_one(key);
+        {
+            let recent = self.search.recent.lock().unwrap();
+            if let Some((_, _, words)) = recent
+                .iter()
+                .rev()
+                .find(|(k, l, _)| *k == fingerprint && *l == level)
+            {
+                return Arc::clone(words);
+            }
         }
-        let mut choices = self.near(&input, key.is_ascii());
+        let n = input.len();
+        let mut choices = self.near(input, key.is_ascii());
         if level != Level::Careful && n >= 5 {
             self.search.endings(
                 key,
@@ -153,13 +178,29 @@ impl Engine {
             );
         }
         if level == Level::Maximum && n >= 5 {
-            self.search.wider(key, &input, &mut choices);
-        }
-        if choices.is_empty() {
-            return None;
+            self.search.wider(key, input, &mut choices);
         }
         choices.sort_unstable();
         choices.dedup();
+        let choices: Candidates = choices.into();
+        let mut recent = self.search.recent.lock().unwrap();
+        if recent.len() >= CACHE_SIZE {
+            recent.pop_front();
+        }
+        recent.push_back((fingerprint, level, Arc::clone(&choices)));
+        choices
+    }
+
+    pub(super) fn restore(&self, key: &str, ctx: Context, level: Level) -> Option<&'static str> {
+        let input: Vec<_> = key.chars().collect();
+        let n = input.len();
+        if !(4..=20).contains(&n) {
+            return None;
+        }
+        let choices = self.candidates(key, &input, level);
+        if choices.is_empty() {
+            return None;
+        }
         let context = level != Level::Careful && (!ctx.prev.is_empty() || !ctx.next.is_empty());
         let logits = context.then(|| self.tag_scores(ctx));
         let maximum = logits
@@ -169,7 +210,7 @@ impl Engine {
         let mut winner = None;
         let mut best = f32::NEG_INFINITY;
         let mut second = best;
-        for word in choices {
+        for &word in choices.iter() {
             let form = self.form(word);
             if form.flags & 2 != 0 && !self.names.contains_key(word) {
                 continue;
@@ -253,6 +294,23 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cached_candidates_are_bounded_and_scoped_to_level() {
+        let engine = Engine::new();
+        let key = "сгдня";
+        let input: Vec<_> = key.chars().collect();
+        let smart = engine.candidates(key, &input, Level::Smart);
+        let cached = engine.candidates(key, &input, Level::Smart);
+        assert!(Arc::ptr_eq(&smart, &cached));
+        let maximum = engine.candidates(key, &input, Level::Maximum);
+        assert!(!Arc::ptr_eq(&smart, &maximum));
+        assert!(maximum.contains(&"сегодня"));
+        for i in 0..CACHE_SIZE {
+            let word = format!("фраза{}", char::from_u32(0x410 + i as u32).unwrap());
+            engine.candidates(&word, &word.chars().collect::<Vec<_>>(), Level::Careful);
+        }
+        assert_eq!(engine.search.recent.lock().unwrap().len(), CACHE_SIZE);
+    }
     #[test]
     fn unrestricted_distance() {
         for (a, b, expected) in [

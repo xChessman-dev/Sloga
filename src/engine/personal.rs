@@ -412,7 +412,12 @@ impl Engine {
                     .chain(self.words.iter().skip(280000).take(10000))
                     .copied(),
             )
-            .find_map(tail)
+            .find_map(|candidate| {
+                candidate
+                    .strip_prefix(&key)
+                    .filter(|s| s.chars().count() >= 2)
+                    .map(str::to_string)
+            })
     }
 }
 
