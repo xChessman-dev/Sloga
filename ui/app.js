@@ -5,7 +5,7 @@ const icon=name=>'<svg class="ico" aria-hidden="true"><use href="#i'+name+'"/></
 const editor=$('#editor'), undoButton=$('#undo');
 let cfg, seq=0, pending, toastTimer, pauseTimer, sample=0, kept='';
 const edits=[];
-const examples=[editor.value,'мы поехал домой','она пришл домой','я хочу написат письмо','ты работаеш','привет мир как дела','helo alex i think we can finish it tomorow','ghbdtn rfr ltkf','я сегодян поеду к максиму в москву','если будешь дома напиши','я думаю что UserController уже работает'];
+const examples=[editor.value,'Привет, мир ка кдела?','мы поехал домой','она пришл домой','я хочу написат письмо','ты работаеш','привет мир как дела','helo alex i think we can finish it tomorow','ghbdtn rfr ltkf','я сегодян поеду к максиму в москву','если будешь дома напиши','я думаю что UserController уже работает'];
 let demo=true;
 const levelHelp={
  careful:'Исправляет очевидные опечатки. Не меняет грамматическую форму знакомых слов.',

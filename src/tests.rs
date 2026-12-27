@@ -7,6 +7,83 @@ fn full(text: &str) -> String {
         .text
 }
 #[test]
+fn misplaced_space_in_a_question() {
+    for mode in [Mode::Full, Mode::Pause] {
+        for input in [
+            "Привет, мир ка кдела?",
+            "привет мир ка кдела",
+            "Привет, мир какд ела?",
+            "Привет, мир как дела?",
+            "Привет, мир! Как дела?",
+        ] {
+            let result = ENGINE.correct(input, &Settings::default(), mode, true);
+            assert_eq!(result.text, "Привет, мир! Как дела?", "{input}");
+            assert!(result.learn.is_empty());
+        }
+    }
+}
+
+#[test]
+fn spacing_runs_before_spelling_and_keeps_real_separators() {
+    let mut cfg = Settings::default();
+    for level in [Level::Careful, Level::Smart, Level::Maximum] {
+        cfg.level = level;
+        for mode in [Mode::Boundary, Mode::ChatBoundary] {
+            let edit = ENGINE.correct("Привет, мир ка кдела ", &cfg, mode, true);
+            assert_eq!(edit.text, "Привет, мир как дела ");
+            assert!(edit.learn.is_empty());
+            assert_eq!(
+                ENGINE.correct(&edit.text, &cfg, Mode::Pause, true).text,
+                "Привет, мир! Как дела? "
+            );
+        }
+    }
+    cfg.level = Level::Smart;
+    for (before, after) in [
+        ("Ка кдела?", "Как дела?"),
+        ("Приве тмир ка кдела?", "Привет мир как дела?"),
+        ("какд ела", "как дела"),
+        ("ка  кдела", "как  дела"),
+        ("ка\u{a0}кдела?", "как\u{a0}дела?"),
+        ("чт онового", "что нового"),
+        ("hell oworld!", "hello world!"),
+    ] {
+        assert_eq!(
+            ENGINE.repair_spaces(before, &cfg, Mode::Full),
+            after,
+            "{before}"
+        );
+    }
+    for unchanged in [
+        "как дела",
+        "не знаю",
+        "что бы",
+        "на работу",
+        "ка, кдела",
+        "ка\tкдела",
+        "ка\nкдела",
+        "ка Кдела",
+        "ка кдела.ru",
+        "ка @кдела",
+        "ка кдела_1",
+    ] {
+        assert_eq!(ENGINE.repair_spaces(unchanged, &cfg, Mode::Full), unchanged);
+    }
+    cfg.words.insert("кдела".into(), String::new());
+    assert_eq!(full("let msg = 'ка кдела'"), "let msg = 'ка кдела'");
+    assert_eq!(
+        ENGINE.correct("Ка кдела?", &cfg, Mode::Full, true).text,
+        "Ка кдела?"
+    );
+    cfg.words.clear();
+    cfg.spelling = false;
+    assert_eq!(
+        ENGINE.correct("Ка кдела?", &cfg, Mode::Full, true).text,
+        "Ка кдела?"
+    );
+}
+
+#[test]
 fn restore_words_in_context() {
     let pairs = [
         (

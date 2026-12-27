@@ -1,6 +1,7 @@
 mod agreement;
 mod model;
 mod recovery;
+mod spacing;
 use agreement::Expectation;
 use model::Context;
 use serde::{Deserialize, Serialize};
@@ -801,6 +802,7 @@ impl Engine {
                 out.text.push_str(line);
                 continue;
             }
+            let line = self.repair_spaces(line, cfg, mode);
             let chunks: Vec<_> = line.split_inclusive(char::is_whitespace).collect();
             let last = chunks.iter().rposition(|w| !w.trim().is_empty());
             let mut items: Vec<(String, String, bool)> = Vec::new();
