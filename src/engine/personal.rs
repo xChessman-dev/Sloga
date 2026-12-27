@@ -152,6 +152,7 @@ impl Settings {
     pub fn for_program(mut self, name: &str) -> Self {
         match self.profile(name) {
             Profile::Technical => {
+                self.fix_keywords &= self.code;
                 self.code = true;
                 for name in [
                     "GitHub",
@@ -171,6 +172,7 @@ impl Settings {
                 }
             }
             Profile::Programming => {
+                self.fix_keywords &= self.code;
                 self.code = true;
                 self.capitals = false;
                 self.spelling = false;

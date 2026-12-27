@@ -852,3 +852,30 @@ fn portable_profile_preserves_learning_and_rejects_bad_input() {
     off.record(a);
     assert!(off.memory.terms.is_empty() && off.memory.pairs.is_empty());
 }
+
+#[test]
+fn migrate_legacy_settings_and_keep_a_recoverable_copy() {
+    let dir = std::env::temp_dir().join(format!("sloga-restore-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("settings.json");
+    let app = crate::App::new(Some(path.clone())).unwrap();
+    let mut before = app.config();
+    before.words.insert("прога".into(), "".into());
+    app.set(before.clone()).unwrap();
+    let mut legacy = serde_json::to_value(&before).unwrap();
+    legacy.as_object_mut().unwrap().remove("memory");
+    legacy.as_object_mut().unwrap().remove("templates");
+    legacy["words"] = serde_json::json!({"гор":"гора"});
+    app.restore(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+    let reopened = crate::App::new(Some(path.clone())).unwrap();
+    assert_eq!(reopened.config().words["гор"], "гора");
+    let backup = dir.join("before-import.json");
+    let saved = std::fs::read(&backup).unwrap();
+    assert_eq!(crate::app::unpack(&saved).unwrap(), before);
+    assert!(reopened.restore(br#"{"sloga":987}"#).is_err());
+    assert_eq!(saved, std::fs::read(&backup).unwrap());
+    assert_eq!(reopened.config().words["гор"], "гора");
+    std::fs::remove_file(backup).unwrap();
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
